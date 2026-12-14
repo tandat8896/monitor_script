@@ -3,7 +3,8 @@
 -- Purpose     : Read-only 7-block RAC lock, row-ID, blocker cursor & long-TX
 --               evidence collector (supports both Non-CDB and CDB/PDB).
 -- Environment : Oracle 18c SE2 RAC (0% ASH / 0% Diagnostics Pack).
--- Privileges  : '/ as sysdba' (reads GV$*, V$WAIT_CHAINS, SYS.OBJ$/USER$, CDB_OBJECTS).
+-- Privileges  : Read-only DB user (via Oracle Wallet '/@MON_LOCK_RO') or '/ as sysdba'.
+--               Reads GV$*, V$WAIT_CHAINS, DBA_OBJECTS / CDB_OBJECTS only (no SYS.*$ tables).
 -- Usage       : sqlplus -s -L "/ as sysdba" @diag.sql <LONG_TX_MIN> <CURSOR_LIMIT>
 -- Error Policy: WHENEVER SQLERROR CONTINUE so one section error never drops
 --               subsequent diagnostic sections; ends with === DIAG_COMPLETE ===.
@@ -51,15 +52,15 @@ SELECT /* LOCKMON_1 */ s.inst_id, s.con_id, s.sid, s.serial#,
        s.osuser, s.process, s.machine, s.program, s.module, s.action, s.client_identifier,
        s.seconds_in_wait wsec, s.event, s.sql_id, s.prev_sql_id,
        s.row_wait_obj# rwo,
-       CASE WHEN s.row_wait_obj# > 0 THEN
+       CASE WHEN s.state = 'WAITING' AND s.event LIKE 'enq: TX%' AND s.row_wait_obj# > 0 THEN
          CASE WHEN s.con_id = 0
-              THEN (SELECT u.name || '.' || o.name FROM sys.obj$ o, sys.user$ u WHERE o.obj# = s.row_wait_obj# AND u.user# = o.owner# AND ROWNUM = 1)
+              THEN (SELECT o.owner || '.' || o.object_name FROM dba_objects o WHERE o.object_id = s.row_wait_obj# AND ROWNUM = 1)
               ELSE (SELECT o.owner || '.' || o.object_name FROM cdb_objects o WHERE o.con_id = s.con_id AND o.object_id = s.row_wait_obj# AND ROWNUM = 1)
          END
        END locked_obj,
-       CASE WHEN s.row_wait_obj# > 0 AND s.row_wait_file# > 0 THEN
+       CASE WHEN s.state = 'WAITING' AND s.event LIKE 'enq: TX - row lock%' AND s.row_wait_obj# > 0 AND s.row_wait_file# > 0 THEN
          CASE WHEN s.con_id = 0
-              THEN (SELECT DBMS_ROWID.ROWID_CREATE(1, NVL(o.dataobj#, s.row_wait_obj#), s.row_wait_file#, s.row_wait_block#, s.row_wait_row#) FROM sys.obj$ o WHERE o.obj# = s.row_wait_obj# AND ROWNUM = 1)
+              THEN (SELECT DBMS_ROWID.ROWID_CREATE(1, NVL(o.data_object_id, s.row_wait_obj#), s.row_wait_file#, s.row_wait_block#, s.row_wait_row#) FROM dba_objects o WHERE o.object_id = s.row_wait_obj# AND ROWNUM = 1)
               ELSE (SELECT DBMS_ROWID.ROWID_CREATE(1, NVL(o.data_object_id, s.row_wait_obj#), s.row_wait_file#, s.row_wait_block#, s.row_wait_row#) FROM cdb_objects o WHERE o.con_id = s.con_id AND o.object_id = s.row_wait_obj# AND ROWNUM = 1)
          END
        END locked_rowid
@@ -94,7 +95,7 @@ WHERE (type, id1, id2) IN (SELECT type, id1, id2 FROM gv$lock WHERE request > 0)
 PROMPT [3] LOCKED OBJECTS
 SELECT /* LOCKMON_3 */ l.inst_id, l.con_id, l.session_id sid, l.oracle_username, l.locked_mode, l.object_id,
        CASE WHEN l.con_id = 0
-            THEN (SELECT u.name || '.' || o.name FROM sys.obj$ o, sys.user$ u WHERE o.obj# = l.object_id AND u.user# = o.owner# AND ROWNUM = 1)
+            THEN (SELECT o.owner || '.' || o.object_name FROM dba_objects o WHERE o.object_id = l.object_id AND ROWNUM = 1)
             ELSE (SELECT o.owner || '.' || o.object_name FROM cdb_objects o WHERE o.con_id = l.con_id AND o.object_id = l.object_id AND ROWNUM = 1)
        END locked_obj
 FROM (
@@ -137,52 +138,71 @@ FROM (
 GROUP BY inst_id, con_id, sid, username, status, last_call_et, tx_min, start_time, used_ublk, used_urec, machine, module, sql_id, prev_sql_id
 ORDER BY tx_min DESC;
 
-PROMPT [5] BLOCKER OPEN CURSORS (TOP &2 PER BLOCKER, OBJECT-MATCH + DML + RECENCY)
+PROMPT [5] BLOCKER OPEN CURSORS (TOP &2 PER BLOCKER, PER-BLOCKER OBJECT-MATCH + DML + RECENCY)
 SELECT /* LOCKMON_5 */ inst_id, sid, sql_id, cursor_type, cmd_type, obj_match, last_active, sql_text
 FROM (
   WITH locked_objs AS (
-    SELECT /*+ INLINE */ DISTINCT
+    SELECT /*+ INLINE */ DISTINCT l.inst_id, l.session_id sid, l.con_id,
            CASE WHEN l.con_id = 0
-                THEN (SELECT o.name FROM sys.obj$ o WHERE o.obj# = l.object_id AND ROWNUM = 1)
+                THEN (SELECT o.object_name FROM dba_objects o WHERE o.object_id = l.object_id AND ROWNUM = 1)
                 ELSE (SELECT o.object_name FROM cdb_objects o WHERE o.con_id = l.con_id AND o.object_id = l.object_id AND ROWNUM = 1)
            END obj_name
     FROM gv$locked_object l
-    WHERE (l.inst_id, l.session_id) IN (SELECT inst_id, sid FROM gv$lock WHERE (type, id1, id2) IN (SELECT type, id1, id2 FROM gv$lock WHERE request > 0))
-  )
-  SELECT oc.inst_id, oc.sid, oc.sql_id, oc.cursor_type, q.command_type cmd_type,
-         CASE WHEN EXISTS (SELECT 1 FROM locked_objs lo WHERE lo.obj_name IS NOT NULL AND UPPER(NVL(q.sql_text, oc.oc_text)) LIKE '%' || UPPER(lo.obj_name) || '%')
-              THEN 'Y' ELSE 'N' END obj_match,
-         TO_CHAR(NVL(oc.last_sql_active_time, q.last_active_time), 'MM-DD HH24:MI:SS') last_active,
-         NVL(q.sql_text, oc.oc_text) sql_text,
-         ROW_NUMBER() OVER (
-           PARTITION BY oc.inst_id, oc.sid
-           ORDER BY
-             CASE WHEN EXISTS (SELECT 1 FROM locked_objs lo WHERE lo.obj_name IS NOT NULL AND UPPER(NVL(q.sql_text, oc.oc_text)) LIKE '%' || UPPER(lo.obj_name) || '%')
-                   AND (q.command_type IN (2, 6, 7, 26, 47, 189) OR UPPER(NVL(q.sql_text, oc.oc_text)) LIKE '%FOR UPDATE%') THEN 1
-                  WHEN q.command_type IN (2, 6, 7, 26, 47, 189) OR UPPER(NVL(q.sql_text, oc.oc_text)) LIKE '%FOR UPDATE%' THEN 2
-                  ELSE 3 END,
-             NVL(oc.last_sql_active_time, q.last_active_time) DESC NULLS LAST,
-             oc.sql_id
-         ) rn
-  FROM (
-    SELECT inst_id, sid, sql_id, MAX(cursor_type) cursor_type,
-           MAX(last_sql_active_time) last_sql_active_time, MAX(sql_text) oc_text
-    FROM gv$open_cursor
-    WHERE (inst_id, sid) IN (
+    WHERE (l.inst_id, l.session_id) IN (
             SELECT final_blocking_instance, final_blocking_session FROM gv$session WHERE final_blocking_session IS NOT NULL
             UNION
             SELECT s.inst_id, s.sid FROM gv$session s, gv$transaction t WHERE t.inst_id = s.inst_id AND t.addr = s.taddr AND t.start_date <= SYSDATE - (&1 / 1440)
           )
-      AND cursor_type NOT IN ('OPEN-RECURSIVE', 'DICTIONARY LOOKUP CURSOR CACHED', 'BUNDLE DICTIONARY LOOKUP CACHED')
-    GROUP BY inst_id, sid, sql_id
-  ) oc,
-  (
-    SELECT inst_id, sql_id, MAX(command_type) command_type, MAX(last_active_time) last_active_time, MAX(sql_text) sql_text
-    FROM gv$sql
-    GROUP BY inst_id, sql_id
-  ) q
-  WHERE oc.inst_id = q.inst_id(+)
-    AND oc.sql_id  = q.sql_id(+)
+  ),
+  oc_sql AS (
+    SELECT oc.inst_id, oc.sid, oc.con_id, oc.sql_id,
+           MAX(oc.cursor_type) cursor_type,
+           MAX(q.command_type) cmd_type,
+           MAX(NVL(oc.last_sql_active_time, q.last_active_time)) last_act_dt,
+           MAX(NVL(q.sql_text, oc.oc_text)) sql_text
+    FROM (
+      SELECT inst_id, sid, con_id, sql_id,
+             MAX(cursor_type) cursor_type,
+             MAX(last_sql_active_time) last_sql_active_time,
+             MAX(sql_text) oc_text
+      FROM gv$open_cursor
+      WHERE (inst_id, sid) IN (
+              SELECT final_blocking_instance, final_blocking_session FROM gv$session WHERE final_blocking_session IS NOT NULL
+              UNION
+              SELECT s.inst_id, s.sid FROM gv$session s, gv$transaction t WHERE t.inst_id = s.inst_id AND t.addr = s.taddr AND t.start_date <= SYSDATE - (&1 / 1440)
+            )
+        AND cursor_type NOT IN ('OPEN-RECURSIVE', 'DICTIONARY LOOKUP CURSOR CACHED', 'BUNDLE DICTIONARY LOOKUP CACHED')
+      GROUP BY inst_id, sid, con_id, sql_id
+    ) oc, gv$sql q
+    WHERE oc.inst_id = q.inst_id(+)
+      AND oc.sql_id  = q.sql_id(+)
+    GROUP BY oc.inst_id, oc.sid, oc.con_id, oc.sql_id
+  )
+  SELECT os.inst_id, os.sid, os.sql_id, os.cursor_type, os.cmd_type,
+         CASE WHEN EXISTS (
+                SELECT 1 FROM locked_objs lo
+                WHERE lo.inst_id = os.inst_id AND lo.sid = os.sid AND lo.con_id = os.con_id
+                  AND lo.obj_name IS NOT NULL
+                  AND UPPER(os.sql_text) LIKE '%' || UPPER(lo.obj_name) || '%'
+              ) THEN 'Y' ELSE 'N' END obj_match,
+         TO_CHAR(os.last_act_dt, 'MM-DD HH24:MI:SS') last_active,
+         os.sql_text,
+         ROW_NUMBER() OVER (
+           PARTITION BY os.inst_id, os.sid
+           ORDER BY
+             CASE WHEN EXISTS (
+                    SELECT 1 FROM locked_objs lo
+                    WHERE lo.inst_id = os.inst_id AND lo.sid = os.sid AND lo.con_id = os.con_id
+                      AND lo.obj_name IS NOT NULL
+                      AND UPPER(os.sql_text) LIKE '%' || UPPER(lo.obj_name) || '%'
+                  )
+                  AND (os.cmd_type IN (2, 6, 7, 26, 47, 189) OR UPPER(os.sql_text) LIKE '%FOR UPDATE%') THEN 1
+                  WHEN os.cmd_type IN (2, 6, 7, 26, 47, 189) OR UPPER(os.sql_text) LIKE '%FOR UPDATE%' THEN 2
+                  ELSE 3 END,
+             os.last_act_dt DESC NULLS LAST,
+             os.sql_id
+         ) rn
+  FROM oc_sql os
 )
 WHERE rn <= &2;
 

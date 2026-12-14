@@ -3,7 +3,8 @@
 # Script      : mon.sh
 # Purpose     : Lightweight 15-second read-only Oracle RAC Lock & Long-TX Monitor
 # Environment : Oracle 18c SE2 RAC (Non-CDB and CDB/PDB), Linux (OL7/RHEL7+)
-# Privileges  : OS user 'oracle' with local '/ as sysdba' (100% READ-ONLY SQL)
+# Privileges  : OS user 'oracle' — auto-uses isolated Oracle Wallet (/@MON_LOCK_RO)
+#               if present, else fallback local '/ as sysdba' (100% READ-ONLY SQL)
 # Usage       : Run every minute via crontab on ONE RAC node:
 #               * * * * * bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
 # Output      : $LOG/lock_YYYYMMDD_HHMMSS.log (chmod 600), $LOG/monitor.log
@@ -30,6 +31,16 @@ DIAG_TIMEOUT_SEC=30      # Graceful SIGTERM timeout for diag.sql
 RETENTION_DAYS=7         # Auto-delete lock_*.log* older than RETENTION_DAYS
 MON_LOG_MAX_BYTES=5242880 # Rotate monitor.log when > 5 MB
 
+# --- Connection Mode (auto-uses isolated Oracle Wallet if present; fallback '/ as sysdba') ---
+WALLET_DIR="$DIR/wallet"
+WALLET_ALIAS="MON_LOCK_RO"
+if [ -f "$WALLET_DIR/cwallet.sso" ] && [ -f "$WALLET_DIR/sqlnet.ora" ]; then
+    export TNS_ADMIN="$WALLET_DIR"
+    CONN_STR="/@${WALLET_ALIAS}"
+else
+    CONN_STR="/ as sysdba"
+fi
+
 mkdir -p "$LOG"
 
 # Single-instance guard (never overlap cron runs)
@@ -48,37 +59,42 @@ run_diag() {
     local reason="$1"
     local cnt_info="$2"
     local out="$LOG/lock_$(date +%Y%m%d_%H%M%S).log"
-    timeout "$DIAG_TIMEOUT_SEC" sqlplus -s -L "/ as sysdba" @"$DIR/diag.sql" "$LONG_TX_MIN" "$CURSOR_LIMIT" > "$out" 2>&1
+    timeout "$DIAG_TIMEOUT_SEC" sqlplus -s -L "$CONN_STR" @"$DIR/diag.sql" "$LONG_TX_MIN" "$CURSOR_LIMIT" > "$out" 2>&1
     local rc_d=$?
     local has_end ora_cnt
     has_end=$(grep -c "^=== DIAG_COMPLETE ===" "$out" 2>/dev/null) || has_end=0
     ora_cnt=$(grep -cE "^(ORA-|SP2-)" "$out" 2>/dev/null) || ora_cnt=0
     if [ "$rc_d" -eq 0 ] && [ "$has_end" -gt 0 ] && [ "$ora_cnt" -eq 0 ]; then
         echo "$(date) OK reason=$reason $cnt_info file=$out" >> "$LOG/monitor.log"
+        return 0
     elif [ "$has_end" -gt 0 ]; then
         echo "$(date) WARN_PARTIAL reason=$reason $cnt_info ora=$ora_cnt file=$out" >> "$LOG/monitor.log"
+        return 0
     else
         mv -f "$out" "$out.err"
         echo "$(date) FAIL reason=$reason $cnt_info rc=$rc_d file=$out.err" >> "$LOG/monitor.log"
+        return 1
     fi
 }
 
 for i in 1 2 3 4; do
-    OUT_P=$(timeout "$PROBE_TIMEOUT_SEC" sqlplus -s -L "/ as sysdba" @"$DIR/probe.sql" "$WAIT_SEC" "$LONG_TX_MIN" 2>&1)
+    OUT_P=$(timeout "$PROBE_TIMEOUT_SEC" sqlplus -s -L "$CONN_STR" @"$DIR/probe.sql" "$WAIT_SEC" "$LONG_TX_MIN" 2>&1)
     RC=$?
-    if [ "$RC" -ne 0 ]; then
+    OUT_TRIM=$(echo "$OUT_P" | xargs)
+    if [ "$RC" -ne 0 ] || ! [[ "$OUT_TRIM" =~ ^[0-9]+[[:space:]]+[0-9]+$ ]]; then
         echo "$(date) PROBE_FAIL rc=$RC out=$(echo "$OUT_P" | tr '\n' ' ')" >> "$LOG/monitor.log"
     else
-        read -r LOCK_CNT LONGTX_CNT <<< "$(echo "$OUT_P" | xargs)"
-        if [ -n "$LOCK_CNT" ] && [ "$LOCK_CNT" -gt 0 ] 2>/dev/null; then
-            run_diag "LOCK" "lock=$LOCK_CNT longtx=${LONGTX_CNT:-0}"
-        elif [ -n "$LONGTX_CNT" ] && [ "$LONGTX_CNT" -gt 0 ] 2>/dev/null; then
+        read -r LOCK_CNT LONGTX_CNT <<< "$OUT_TRIM"
+        if [ "$LOCK_CNT" -gt 0 ]; then
+            run_diag "LOCK" "lock=$LOCK_CNT longtx=$LONGTX_CNT"
+        elif [ "$LONGTX_CNT" -gt 0 ]; then
             NOW_EPOCH=$(date +%s)
             LAST_EPOCH=0
             [ -f "$LOG/last_longtx" ] && LAST_EPOCH=$(cat "$LOG/last_longtx" 2>/dev/null || echo 0)
             if [ $((NOW_EPOCH - LAST_EPOCH)) -ge "$LONG_TX_COOLDOWN_SEC" ]; then
-                echo "$NOW_EPOCH" > "$LOG/last_longtx"
-                run_diag "LONG_TX" "lock=0 longtx=$LONGTX_CNT"
+                if run_diag "LONG_TX" "lock=0 longtx=$LONGTX_CNT"; then
+                    echo "$NOW_EPOCH" > "$LOG/last_longtx"
+                fi
             fi
         fi
     fi

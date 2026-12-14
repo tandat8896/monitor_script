@@ -1,0 +1,268 @@
+==============================================================================
+V2 REVIEW VERIFICATION REPORT (2026-12-14 10:58:03 +0700)
+Target: Oracle 18c SE2 RAC 2-node (rac18n1 / rac18n2, ORCL18 / PDB1 con_id=3)
+==============================================================================
+
+=== TEST 1: SHA256SUM SYNC & BASH SYNTAX CHECK ===
+35180cba80c867bf885633dc53d0e226618eacebf13258092fae1df0924dbb13  /home/tandat/Desktop/oracle-18c-se2-rac-lock-monitor/mon.sh
+acca44bd48102dff406db002b95b5f41d6c4cef2890fc20b3c15003f4b95d53a  /home/tandat/Desktop/oracle-18c-se2-rac-lock-monitor/probe.sql
+d31575039d4f3ac2eeab13015a2804b332cf229184d5922330483e98a7df3179  /home/tandat/Desktop/oracle-18c-se2-rac-lock-monitor/diag.sql
+35180cba80c867bf885633dc53d0e226618eacebf13258092fae1df0924dbb13  /home/oracle/monitor_script/mon.sh
+acca44bd48102dff406db002b95b5f41d6c4cef2890fc20b3c15003f4b95d53a  /home/oracle/monitor_script/probe.sql
+d31575039d4f3ac2eeab13015a2804b332cf229184d5922330483e98a7df3179  /home/oracle/monitor_script/diag.sql
+BASH_SYNTAX_OK
+
+=== TEST 2: MON.SH PROBE VALIDATION & LONG_TX COOLDOWN-ON-SUCCESS SIMULATION ===
+INPUT(rc=0, out="1 0") => TRIGGER LOCK (lock=1 longtx=0)
+INPUT(rc=0, out="0 1") => TRIGGER LONG_TX (longtx=1; cooldown written ONLY if run_diag returns 0)
+INPUT(rc=0, out="0 0") => QUIET_SKIP (0 0)
+INPUT(rc=0, out="SP2-0310: unable to open file probe.sql") => PROBE_FAIL (LOGGED)
+INPUT(rc=0, out="") => PROBE_FAIL (LOGGED)
+INPUT(rc=124, out="") => PROBE_FAIL (LOGGED)
+
+=== TEST 3: MULTI-BLOCKER PER-BLOCKER OBJ_MATCH + VALIDATED ROWID + COMMENT/HINT SQL + FULL [4] ===
+--- probe.sql output (WAIT_SEC=15, LONG_TX_MIN=5) ---
+2 0
+--- Full uncut diag.sql output ---
+
+SYSTIMESTAMP                                                                INSTANCE_NAME    HOST_NAME                                                        IS_
+--------------------------------------------------------------------------- ---------------- ---------------------------------------------------------------- ---
+14-DEC-26 10.58.23.895277 AM +07:00                                         ORCL181          rac18n1.rac18.local                                              YES
+
+Elapsed: 00:00:00.05
+[1] SESSIONS
+
+INST_ID CON_ID        SID    SERIAL#         BI         BS        FBI        FBS USERNAME       STATUS   LAST_CALL_ET LOGON_T        SQL_STAR OSUSER     PROCESS    MACHINE            PROGRAM                MODULE               ACTION           CLIENT_IDENTIFIE       WSEC EVENT                          SQL_ID        PREV_SQL_ID
+------- ------ ---------- ---------- ---------- ---------- ---------- ---------- -------------- -------- ------------ -------------- -------- ---------- ---------- ------------------ ---------------------- -------------------- ---------------- ---------------- ---------- ------------------------------ ------------- -------------
+       RWO LOCKED_OBJ                       LOCKED_ROWID
+---------- -------------------------------- ------------------
+      1      3         27       5552                                             SYS            ACTIVE             20 12-14 10:58:04 10:58:03 oracle     30217      rac18n1.rac18.loca sqlplus@rac18n1.rac18. ORDER_API            PAY_ORDER        CUST_45                  20 PL/SQL lock timer              9fy76x8rnyprr g56x9cs3d5x21
+     73444
+
+      1      3         41      33000          2         57          2         57 SYS            ACTIVE             18 12-14 10:58:06 10:58:05 oracle     30246      rac18n1.rac18.loca sqlplus@rac18n1.rac18. SHIPPING_SVC         SHIP_ORD                                  17 enq: TX - row lock contention  8r2v62hnpq46v 5sa90ncfbchwz
+     73446 MOCK_LOCK.ORDERS                 AAAR7mAAMAAAACTABk
+
+      2      3         57      31813                                             SYS            ACTIVE             19 12-14 10:58:04 10:58:04 oracle     11275      rac18n2.rac18.loca sqlplus@rac18n2.rac18. INVENTORY_API        RESERVE_ORD      ORD_101                  20 PL/SQL lock timer              3tzk6htazcany 99df07ptpv8ky
+     73446
+
+      2      3        283       5095          1         27          1         27 SYS            ACTIVE             17 12-14 10:58:06 10:58:06 oracle     11305      rac18n2.rac18.loca sqlplus@rac18n2.rac18. CHECKOUT_SVC         DEBIT_ACCT                                17 enq: TX - row lock contention  63bscaaf44n8g 74tku006v657a
+     73444 MOCK_LOCK.ACCOUNTS               AAAR7kAAMAAAACDAAs
+
+
+Elapsed: 00:00:00.53
+[2] LOCKS
+
+INST_ID        SID      BLOCK TY        ID1        ID2      LMODE    REQUEST      CTIME
+------- ---------- ---------- -- ---------- ---------- ---------- ---------- ----------
+      1         27          2 TX    1179664         78          6          0         20
+      1         41          0 TX     589836        700          0          6         18
+      2         57          2 TX     589836        700          6          0         20
+      2        283          0 TX    1179664         78          0          6         18
+
+Elapsed: 00:00:00.03
+[3] LOCKED OBJECTS
+
+INST_ID CON_ID        SID ORACLE_USERNAM LOCKED_MODE  OBJECT_ID LOCKED_OBJ
+------- ------ ---------- -------------- ----------- ---------- --------------------------------
+      1      3         27 SYS                      3      73444 MOCK_LOCK.ACCOUNTS
+      1      3         41 SYS                      3      73446 MOCK_LOCK.ORDERS
+      2      3         57 SYS                      3      73446 MOCK_LOCK.ORDERS
+      2      3        283 SYS                      3      73444 MOCK_LOCK.ACCOUNTS
+
+Elapsed: 00:00:00.22
+[4] TRANSACTIONS (LOCK + LONG_TX >= 5 MIN)
+
+INST_ID CON_ID        SID USERNAME       STATUS   LAST_CALL_ET     TX_MIN START_TIME            USED_UBLK  USED_UREC TX_FLAG  MACHINE            MODULE               SQL_ID        PREV_SQL_ID
+------- ------ ---------- -------------- -------- ------------ ---------- -------------------- ---------- ---------- -------- ------------------ -------------------- ------------- -------------
+      1      3         27 SYS            ACTIVE             20         .4 12/14/26 10:58:03             1          1 LOCK     rac18n1.rac18.loca ORDER_API            9fy76x8rnyprr g56x9cs3d5x21
+      2      3         57 SYS            ACTIVE             20         .3 12/14/26 10:58:04             1          1 LOCK     rac18n2.rac18.loca INVENTORY_API        3tzk6htazcany 99df07ptpv8ky
+
+Elapsed: 00:00:00.09
+[5] BLOCKER OPEN CURSORS (TOP 30 PER BLOCKER, PER-BLOCKER OBJECT-MATCH + DML + RECENCY)
+
+INST_ID        SID SQL_ID        CURSOR_TYPE              CMD_TYPE OBJ LAST_ACTIVE    SQL_TEXT
+------- ---------- ------------- ---------------------- ---------- --- -------------- ------------------------------------------------------------------------------------------------------------------------
+      1         27 3d7v611vsx244 PL/SQL CURSOR CACHED            6 Y   12-14 10:58:03 UPDATE /*+ NO_PARALLEL */ MOCK_LOCK.ACCOUNTS SET BALANCE = BALANCE + 1 WHERE ACCT_ID = 45
+      1         27 9fy76x8rnyprr OPEN                           47 Y   12-14 10:58:03 DECLARE v NUMBER; BEGIN   UPDATE /*+ NO_PARALLEL */ mock_lock.accounts SET balance = balance + 1 WHERE acct_id = 45;   S
+                                                                                      ELECT COUNT(*) INTO v FROM mock_lock.orders WHERE order_id <= 10;   DBMS_LOCK.SLEEP(26);   ROLLBACK; END;
+
+      1         27 6admmz6h0y9mk SESSION CURSOR CACHED          47 N   12-14 10:58:03 declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.get_env ('ORACLE_PDB_SID', pdb_name);
+                                                                                             if(pdb_name is not null)             then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                                                                      _name;             end if;          exception            when others then            NULL;          end dbms_set_pdb;
+
+      1         27 5x2x7y2umr3y7 SESSION CURSOR CACHED           3 N   12-14 10:58:03 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1, 'PRECONNECT', 2 , 'PREPARSE', 4 , 0), decode(upper(failover_
+                                                                                      type), NULL, 1,  'NONE', 1, 'SESSION', 2, 'SELECT',  4, 'TRANSACTION',  8, 'AUTO' , 8,  1 ), failover_retries, failover_
+                                                                                      delay, flags, nvl(replay_initiation_timeout, 900), decode(upper(session_state_consistency), 'STATIC', 16, 0), failover_r
+                                                                                      estore from sys.service$ where name = :1
+
+      1         27 9s5cdq3h4nfbj SESSION CURSOR CACHED           3 N   12-14 10:58:03 select dummy from dual where  user = 'SYS' or user = 'SYSTEM'
+      1         27 f0h5rpzmhju11 SESSION CURSOR CACHED           3 N   12-14 10:58:03 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('USERENV', 'DB_UNIQUE_NAME'), SYS_CONTEXT('USERENV', 'INSTANCE
+                                                                                      _NAME'), SYS_CONTEXT('USERENV', 'INSTANCE'), STARTUP_TIME, SYS_CONTEXT('USERENV', 'DB_DOMAIN'), SYS_CONTEXT('USERENV', '
+                                                                                      SERVICE_NAME')  from v$instance
+
+      1         27 g56x9cs3d5x21 PL/SQL CURSOR CACHED            3 N   12-14 10:58:03 SELECT COUNT(*) FROM MOCK_LOCK.ORDERS WHERE ORDER_ID <= 10
+      2         57 1c1bcb245qa03 PL/SQL CURSOR CACHED            6 Y   12-14 10:58:04 UPDATE MOCK_LOCK.ORDERS SET AMOUNT = AMOUNT + 1 WHERE ORDER_ID = 101
+      2         57 3tzk6htazcany OPEN                           47 Y   12-14 10:58:04 DECLARE v NUMBER; BEGIN   UPDATE /* batch_order_upd */ mock_lock.orders SET amount = amount + 1 WHERE order_id = 101;
+                                                                                      SELECT COUNT(*) INTO v FROM mock_lock.accounts WHERE acct_id <= 10;   DBMS_LOCK.SLEEP(26);   ROLLBACK; END;
+
+      2         57 6admmz6h0y9mk SESSION CURSOR CACHED          47 N   12-14 10:58:04 declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.get_env ('ORACLE_PDB_SID', pdb_name);
+                                                                                             if(pdb_name is not null)             then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                                                                      _name;             end if;          exception            when others then            NULL;          end dbms_set_pdb;
+
+      2         57 5x2x7y2umr3y7 SESSION CURSOR CACHED           3 N   12-14 10:58:04 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1, 'PRECONNECT', 2 , 'PREPARSE', 4 , 0), decode(upper(failover_
+                                                                                      type), NULL, 1,  'NONE', 1, 'SESSION', 2, 'SELECT',  4, 'TRANSACTION',  8, 'AUTO' , 8,  1 ), failover_retries, failover_
+                                                                                      delay, flags, nvl(replay_initiation_timeout, 900), decode(upper(session_state_consistency), 'STATIC', 16, 0), failover_r
+                                                                                      estore from sys.service$ where name = :1
+
+      2         57 99df07ptpv8ky PL/SQL CURSOR CACHED            3 N   12-14 10:58:04 SELECT COUNT(*) FROM MOCK_LOCK.ACCOUNTS WHERE ACCT_ID <= 10
+      2         57 9s5cdq3h4nfbj SESSION CURSOR CACHED           3 N   12-14 10:58:04 select dummy from dual where  user = 'SYS' or user = 'SYSTEM'
+      2         57 f0h5rpzmhju11 SESSION CURSOR CACHED           3 N   12-14 10:58:04 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('USERENV', 'DB_UNIQUE_NAME'), SYS_CONTEXT('USERENV', 'INSTANCE
+                                                                                      _NAME'), SYS_CONTEXT('USERENV', 'INSTANCE'), STARTUP_TIME, SYS_CONTEXT('USERENV', 'DB_DOMAIN'), SYS_CONTEXT('USERENV', '
+                                                                                      SERVICE_NAME')  from v$instance
+
+
+14 rows selected.
+
+Elapsed: 00:00:00.92
+[6] SQL TEXT (WAITERS + BLOCKERS + LONG_TX)
+
+INST_ID        SID SQL_ID          CMD_TYPE SQL_TEXT
+------- ---------- ------------- ---------- ------------------------------------------------------------------------------------------------------------------------
+      1         27 g56x9cs3d5x21          3 SELECT COUNT(*) FROM MOCK_LOCK.ORDERS WHERE ORDER_ID <= 10
+      1         41 8r2v62hnpq46v          6 UPDATE mock_lock.orders SET amount = amount + 2 WHERE order_id = 101
+      2        283 74tku006v657a         47 BEGIN DBMS_APPLICATION_INFO.SET_MODULE('CHECKOUT_SVC', 'DEBIT_ACCT'); END;
+      1         27 9fy76x8rnyprr         47 DECLARE v NUMBER; BEGIN   UPDATE /*+ NO_PARALLEL */ mock_lock.accounts SET balance = balance + 1 WHERE acct_id = 45;   S
+                                            ELECT COUNT(*) INTO v FROM mock_lock.orders WHERE order_id <= 10;   DBMS_LOCK.SLEEP(26);   ROLLBACK; END;
+
+      2        283 63bscaaf44n8g          6 UPDATE mock_lock.accounts SET balance = balance + 2 WHERE acct_id = 45
+      2         57 99df07ptpv8ky          3 SELECT COUNT(*) FROM MOCK_LOCK.ACCOUNTS WHERE ACCT_ID <= 10
+      1         41 5sa90ncfbchwz         47 BEGIN DBMS_APPLICATION_INFO.SET_MODULE('SHIPPING_SVC', 'SHIP_ORD'); END;
+      2         57 3tzk6htazcany         47 DECLARE v NUMBER; BEGIN   UPDATE /* batch_order_upd */ mock_lock.orders SET amount = amount + 1 WHERE order_id = 101;
+                                            SELECT COUNT(*) INTO v FROM mock_lock.accounts WHERE acct_id <= 10;   DBMS_LOCK.SLEEP(26);   ROLLBACK; END;
+
+
+8 rows selected.
+
+Elapsed: 00:00:00.15
+[7] WAIT CHAINS
+
+  CHAIN_ID CYC      INSTANCE        SID OSID               BI         BS NUM_WAITERS IN_WAIT_SECS WAIT_EVENT_TEXT
+---------- ------ ---------- ---------- ---------- ---------- ---------- ----------- ------------ ------------------------------
+         1 FALSE           2        283 11320               1         27           0           14 enq: TX - row lock contention
+         1 FALSE           1         27 30232                                      1           16 PL/SQL lock timer
+         2 FALSE           1         41 30261               2         57           0           14 enq: TX - row lock contention
+         2 FALSE           2         57 11290                                      1           16 PL/SQL lock timer
+
+Elapsed: 00:00:00.00
+=== DIAG_COMPLETE ===
+
+--- ROWID Decode Verification (100% Read-Only) ---
+Decoded ACCOUNTS ROWID: AAAR7kAAMAAAACDAAs
+
+Session altered.
+
+
+   ACCT_ID    BALANCE
+---------- ----------
+	45    1000000
+
+Decoded ORDERS ROWID: AAAR7mAAMAAAACTABk
+
+Session altered.
+
+
+  ORDER_ID     AMOUNT
+---------- ----------
+       101	50000
+
+
+=== TEST 4: STANDALONE LONG_TX DETECTION (0 WAITERS, TX OPEN >= 0.1 MIN = 6s) ===
+--- probe.sql (WAIT_SEC=15, LONG_TX_MIN=0.1) ---
+0 1
+--- diag.sql [4] TRANSACTIONS (TX_FLAG = LONG_TX, 0 waiters) ---
+[3] LOCKED OBJECTS
+
+INST_ID CON_ID        SID ORACLE_USERNAM LOCKED_MODE  OBJECT_ID LOCKED_OBJ
+------- ------ ---------- -------------- ----------- ---------- --------------------------------
+      1      3         41 SYS                      3      73444 MOCK_LOCK.ACCOUNTS
+
+Elapsed: 00:00:00.26
+[4] TRANSACTIONS (LOCK + LONG_TX >= 0.1 MIN)
+
+INST_ID CON_ID        SID USERNAME       STATUS   LAST_CALL_ET     TX_MIN START_TIME            USED_UBLK  USED_UREC TX_FLAG  MACHINE            MODULE               SQL_ID        PREV_SQL_ID
+------- ------ ---------- -------------- -------- ------------ ---------- -------------------- ---------- ---------- -------- ------------------ -------------------- ------------- -------------
+      1      3         41 SYS            INACTIVE           10         .2 12/14/26 10:58:30             1          1 LONG_TX  rac18n1.rac18.loca EOD_BATCH                          1c1d1vm2hut55
+
+Elapsed: 00:00:00.21
+[5] BLOCKER OPEN CURSORS (TOP 30 PER BLOCKER, PER-BLOCKER OBJECT-MATCH + DML + RECENCY)
+
+=== TEST 5: REAL V2 GV$SQL PERFORMANCE BENCHMARK (ALL 8 V2 QUERIES) ===
+
+   INST_ID SQL_ID        EXECUTIONS     AVG_MS     CPU_MS DISK_READS GETS_PER_EXEC SQL_TXT
+---------- ------------- ---------- ---------- ---------- ---------- ------------- ------------------------------------------------
+         1 dccmut528gysh        210       14.2        7.1          0            48 SELECT /* LOCKMON_0 */        (SELECT COUNT(*)
+         1 ck9tbuhaw95h7          1       22.8       16.6          0            59 SELECT /* LOCKMON_0 */        (SELECT COUNT(*)
+         1 c1yhyyxy5z784          1      472.9      446.2          0         70613 SELECT /* LOCKMON_1 */ s.inst_id, s.con_id, s.si
+         1 guy2xs2kc6vw5          1        124      105.3          0           415 SELECT /* LOCKMON_1 */ s.inst_id, s.con_id, s.si
+         1 1324du19w2njq         23      226.7      201.5          0         41549 SELECT /* LOCKMON_1 */ s.inst_id, s.con_id, s.si
+         1 dfbv16ky34dzn         96       18.8       14.1          0           556 SELECT /* LOCKMON_2 */ inst_id, sid, block, type
+         1 0wauhx75580v6          1      202.8      176.9          0         19141 SELECT /* LOCKMON_3 */ l.inst_id, l.con_id, l.se
+         1 d64sbakvbzqu8         24      121.8      110.1          0         19302 SELECT /* LOCKMON_3 */ l.inst_id, l.con_id, l.se
+         1 0nrm1xq7mmh29          1        142        115          0          1355 SELECT /* LOCKMON_4 */ inst_id, con_id, sid, use
+         1 4ckc1qap45qvm         29       41.3       27.9          0          1232 SELECT /* LOCKMON_4 */ inst_id, con_id, sid, use
+         1 0fb0r3rw6jr7z          1      777.4        647          0         73503 SELECT /* LOCKMON_5 */ inst_id, sid, sql_id, cur
+         1 4v9rc6r2wz9b2          1      479.3      409.8          0         36765 SELECT /* LOCKMON_5 */ inst_id, sid, sql_id, cur
+         1 gu8bjd8a967nw          8      588.3      487.5          0         43919 SELECT /* LOCKMON_5 */ inst_id, sid, sql_id, cur
+         1 gwtpacjsx1du5         29       94.7       70.7          0          1690 SELECT /* LOCKMON_6 */ s.inst_id, s.sid, q.sql_i
+         1 3v1advqs2bhyc          1      140.9      117.8          0          1687 SELECT /* LOCKMON_6 */ s.inst_id, s.sid, q.sql_i
+         1 50445yrvx73ur         96         .3         .3          0             8 SELECT /* LOCKMON_7 */ chain_id, chain_is_cycle
+
+16 rows selected.
+
+
+=== TEST 5B: EXPLAIN PLAN FOR FIXED [5] BLOCKER OPEN CURSORS (NO PRE-AGGREGATION OF ALL GV$SQL) ===
+
+Execution Plan
+----------------------------------------------------------
+Plan hash value: 2076128273
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+| Id  | Operation				 | Name 	     | Rows  | Bytes |TempSpc| Cost (%CPU)| Time     | Pstart| Pstop |	  TQ  |IN-OUT| PQ Distrib |
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+|   0 | SELECT STATEMENT			 |		     |	  20 | 12160 |	     |	  97  (39)| 00:00:01 |	     |	     |	      |      |		  |
+|*  1 |  COUNT STOPKEY				 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|   2 |   TABLE ACCESS BY INDEX ROWID BATCHED	 | OBJ$ 	     |	   1 |	  40 |	     |	   3   (0)| 00:00:01 |	     |	     |	      |      |		  |
+|*  3 |    INDEX RANGE SCAN			 | I_OBJ1	     |	   1 |	     |	     |	   2   (0)| 00:00:01 |	     |	     |	      |      |		  |
+|*  4 |   COUNT STOPKEY 			 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|*  5 |    COUNT STOPKEY			 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|   6 |     PARTITION LIST SINGLE		 |		     |	   1 |	  92 |	     |	   0   (0)| 00:00:01 |	 KEY |	 KEY |	      |      |		  |
+|*  7 |      CONTAINERS FULL			 | DBA_OBJECTS	     |	   1 |	  92 |	     |	   0   (0)| 00:00:01 |	     |	     |	      |      |		  |
+|*  8 |  VIEW					 |		     |	   1 |	 105 |	     |	   5  (40)| 00:00:01 |	     |	     |	      |      |		  |
+|   9 |   SORT UNIQUE				 |		     |	   1 |	  23 |	     |	   5  (40)| 00:00:01 |	     |	     |	      |      |		  |
+|* 10 |    FILTER				 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|  11 |     PX COORDINATOR			 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|  12 |      PX SEND QC (RANDOM)		 | :TQ40000	     |	   1 |	  42 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | P->S | QC (RAND)  |
+|* 13 |       VIEW				 | GV$LOCKED_OBJECT  |	     |	     |	     |		  |	     |	     |	     |	Q4,00 | PCWP |		  |
+|* 14 |        HASH JOIN			 |		     |	   1 |	  42 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|* 15 | 	FIXED TABLE FULL		 | X$KTCXB	     |	   9 |	 216 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|  16 | 	MERGE JOIN CARTESIAN		 |		     |	2112 | 38016 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|* 17 | 	 FIXED TABLE FIXED INDEX	 | X$KSUSE (ind:1)   |	   1 |	  13 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|  18 | 	 BUFFER SORT			 |		     |	2112 | 10560 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|  19 | 	  FIXED TABLE FULL		 | X$KTADM	     |	2112 | 10560 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q4,00 | PCWP |		  |
+|  20 |     SORT UNIQUE 			 |		     |	   2 |	 174 |	     |	   0   (0)| 00:00:01 |	     |	     |	      |      |		  |
+|  21 |      UNION-ALL				 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|  22 |       PX COORDINATOR			 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|  23 |        PX SEND QC (RANDOM)		 | :TQ10000	     |	   1 |	  29 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | P->S | QC (RAND)  |
+|* 24 | 	VIEW				 | GV$SESSION	     |	     |	     |	     |		  |	     |	     |	     |	Q1,00 | PCWP |		  |
+|  25 | 	 NESTED LOOPS			 |		     |	   1 |	  29 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | PCWP |		  |
+|  26 | 	  NESTED LOOPS			 |		     |	   1 |	  25 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | PCWP |		  |
+|  27 | 	   FIXED TABLE FULL		 | X$KSLWT	     |	 102 |	 816 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | PCWP |		  |
+|* 28 | 	   FIXED TABLE FIXED INDEX	 | X$KSUSE (ind:1)   |	   1 |	  17 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | PCWP |		  |
+|* 29 | 	  FIXED TABLE FIXED INDEX	 | X$KSLED (ind:2)   |	   1 |	   4 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q1,00 | PCWP |		  |
+|* 30 |       HASH JOIN SEMI			 |		     |	   1 |	  61 |	     |	   0   (0)| 00:00:01 |	     |	     |	      |      |		  |
+|  31 |        PX COORDINATOR			 |		     |	     |	     |	     |		  |	     |	     |	     |	      |      |		  |
+|  32 | 	PX SEND QC (RANDOM)		 | :TQ20000	     |	   1 |	  27 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q2,00 | P->S | QC (RAND)  |
+|* 33 | 	 VIEW				 | GV$SESSION	     |	     |	     |	     |		  |	     |	     |	     |	Q2,00 | PCWP |		  |
+|  34 | 	  NESTED LOOPS			 |		     |	   1 |	  27 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q2,00 | PCWP |		  |
+|  35 | 	   NESTED LOOPS 		 |		     |	   1 |	  12 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q2,00 | PCWP |		  |
+|* 36 | 	    FIXED TABLE FIXED INDEX	 | X$KSLWT (ind:1)   |	   1 |	   8 |	     |	   0   (0)| 00:00:01 |	     |	     |	Q2,00 | PCWP |		  |

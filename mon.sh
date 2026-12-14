@@ -1,39 +1,88 @@
 #!/bin/bash
+# ==============================================================================
+# Script      : mon.sh
+# Purpose     : Lightweight 15-second read-only Oracle RAC Lock & Long-TX Monitor
+# Environment : Oracle 18c SE2 RAC (Non-CDB and CDB/PDB), Linux (OL7/RHEL7+)
+# Privileges  : OS user 'oracle' with local '/ as sysdba' (100% READ-ONLY SQL)
+# Usage       : Run every minute via crontab on ONE RAC node:
+#               * * * * * bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
+# Output      : $LOG/lock_YYYYMMDD_HHMMSS.log (chmod 600), $LOG/monitor.log
+# Safety      : No KILL SESSION, no SIGKILL (graceful timeout SIGTERM only),
+#               flock -n -o anti-overlap, 0% ASH/Diagnostics Pack.
+# ==============================================================================
 umask 077
+
+# --- Environment (update ORACLE_SID and ORACLE_HOME for target server) ---
 export ORACLE_SID=ORCL181
 export ORACLE_HOME=/u01/app/oracle/product/18.0.0/dbhome_1
-export PATH=$ORACLE_HOME/bin:/usr/bin:/bin
+export PATH="$ORACLE_HOME/bin:/usr/bin:/bin"
 
-DIR=/home/oracle/monitor_script
-LOG=$DIR/logs
+# --- Configurable Thresholds (no hard-coded thresholds in SQL files) ---
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LOG="$DIR/logs"
+WAIT_SEC=15              # Trigger lock capture when wait >= WAIT_SEC seconds
+LONG_TX_MIN=5            # Trigger long-TX capture when open TX >= LONG_TX_MIN minutes
+LONG_TX_COOLDOWN_SEC=300 # Cooldown (seconds) between standalone LONG_TX captures
+CURSOR_LIMIT=30          # Max open cursors returned per final blocker
+POLL_SEC=15              # Polling interval inside 1-minute cron cycle (4 ticks/min)
+PROBE_TIMEOUT_SEC=10     # Graceful SIGTERM timeout for probe.sql
+DIAG_TIMEOUT_SEC=30      # Graceful SIGTERM timeout for diag.sql
+RETENTION_DAYS=7         # Auto-delete lock_*.log* older than RETENTION_DAYS
+MON_LOG_MAX_BYTES=5242880 # Rotate monitor.log when > 5 MB
+
 mkdir -p "$LOG"
 
+# Single-instance guard (never overlap cron runs)
 if [ "$1" != "--run" ]; then
     flock -n -o "$LOG/mon.lock" bash "$0" --run
     exit 0
 fi
 
-find "$LOG" -name "lock_*.log*" -mtime +7 -delete 2>/dev/null
-if [ -f "$LOG/monitor.log" ] && [ "$(wc -c < "$LOG/monitor.log")" -gt 5242880 ]; then
+# Retention & monitor.log rotation
+find "$LOG" -name "lock_*.log*" -mtime +"$RETENTION_DAYS" -delete 2>/dev/null
+if [ -f "$LOG/monitor.log" ] && [ "$(wc -c < "$LOG/monitor.log")" -gt "$MON_LOG_MAX_BYTES" ]; then
     mv -f "$LOG/monitor.log" "$LOG/monitor.log.1"
 fi
 
+run_diag() {
+    local reason="$1"
+    local cnt_info="$2"
+    local out="$LOG/lock_$(date +%Y%m%d_%H%M%S).log"
+    timeout "$DIAG_TIMEOUT_SEC" sqlplus -s -L "/ as sysdba" @"$DIR/diag.sql" "$LONG_TX_MIN" "$CURSOR_LIMIT" > "$out" 2>&1
+    local rc_d=$?
+    local has_end ora_cnt
+    has_end=$(grep -c "^=== DIAG_COMPLETE ===" "$out" 2>/dev/null) || has_end=0
+    ora_cnt=$(grep -cE "^(ORA-|SP2-)" "$out" 2>/dev/null) || ora_cnt=0
+    if [ "$rc_d" -eq 0 ] && [ "$has_end" -gt 0 ] && [ "$ora_cnt" -eq 0 ]; then
+        echo "$(date) OK reason=$reason $cnt_info file=$out" >> "$LOG/monitor.log"
+    elif [ "$has_end" -gt 0 ]; then
+        echo "$(date) WARN_PARTIAL reason=$reason $cnt_info ora=$ora_cnt file=$out" >> "$LOG/monitor.log"
+    else
+        mv -f "$out" "$out.err"
+        echo "$(date) FAIL reason=$reason $cnt_info rc=$rc_d file=$out.err" >> "$LOG/monitor.log"
+    fi
+}
+
 for i in 1 2 3 4; do
-    OUT_P=$(timeout 10 sqlplus -s -L "/ as sysdba" @"$DIR/probe.sql" 2>&1)
+    OUT_P=$(timeout "$PROBE_TIMEOUT_SEC" sqlplus -s -L "/ as sysdba" @"$DIR/probe.sql" "$WAIT_SEC" "$LONG_TX_MIN" 2>&1)
     RC=$?
-    CNT=$(echo "$OUT_P" | tr -d '[:space:]')
     if [ "$RC" -ne 0 ]; then
         echo "$(date) PROBE_FAIL rc=$RC out=$(echo "$OUT_P" | tr '\n' ' ')" >> "$LOG/monitor.log"
-    elif [ "$CNT" -gt 0 ] 2>/dev/null; then
-        OUT="$LOG/lock_$(date +%Y%m%d_%H%M%S).log"
-        if timeout 30 sqlplus -s -L "/ as sysdba" @"$DIR/diag.sql" > "$OUT" 2>&1; then
-            echo "$(date) OK cnt=$CNT file=$OUT" >> "$LOG/monitor.log"
-        else
-            mv -f "$OUT" "$OUT.err"
-            echo "$(date) FAIL cnt=$CNT file=$OUT.err" >> "$LOG/monitor.log"
+    else
+        read -r LOCK_CNT LONGTX_CNT <<< "$(echo "$OUT_P" | xargs)"
+        if [ -n "$LOCK_CNT" ] && [ "$LOCK_CNT" -gt 0 ] 2>/dev/null; then
+            run_diag "LOCK" "lock=$LOCK_CNT longtx=${LONGTX_CNT:-0}"
+        elif [ -n "$LONGTX_CNT" ] && [ "$LONGTX_CNT" -gt 0 ] 2>/dev/null; then
+            NOW_EPOCH=$(date +%s)
+            LAST_EPOCH=0
+            [ -f "$LOG/last_longtx" ] && LAST_EPOCH=$(cat "$LOG/last_longtx" 2>/dev/null || echo 0)
+            if [ $((NOW_EPOCH - LAST_EPOCH)) -ge "$LONG_TX_COOLDOWN_SEC" ]; then
+                echo "$NOW_EPOCH" > "$LOG/last_longtx"
+                run_diag "LONG_TX" "lock=0 longtx=$LONGTX_CNT"
+            fi
         fi
     fi
     if [ "$i" -lt 4 ]; then
-        sleep 15
+        sleep "$POLL_SEC"
     fi
 done

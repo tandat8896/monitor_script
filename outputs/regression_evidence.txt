@@ -1,0 +1,414 @@
+======================================================================
+FROZEN 148-LINE BUNDLE REGRESSION TEST (2026-12-13 21:18:46 +0700)
+Files tested: /home/oracle/monitor_script/{mon.sh,probe.sql,diag.sql}
+======================================================================
+
+Session altered.
+
+
+MIN(ACCT_ID) MAX(ACCT_ID)   COUNT(*)
+------------ ------------ ----------
+	   1	     1000	1000
+
+
+MIN(ORDER_ID) MAX(ORDER_ID)   COUNT(*)
+------------- ------------- ----------
+	    1	       1000	  1000
+
+
+==================== SCENARIO 1: TM ENQUEUE (MODE 3 vs MODE 6) ====================
+[S1] PROBE_CNT=1
+
+SYSTIMESTAMP                                                                INSTANCE_NAME    HOST_NAME
+--------------------------------------------------------------------------- ---------------- ----------------------------------------------------------------
+13-DEC-26 09.19.06.070911 PM +07:00                                         ORCL181          rac18n1.rac18.local
+
+Elapsed: 00:00:00.00
+[1] SESSIONS
+
+   INST_ID     CON_ID        SID    SERIAL#         BI         BS        FBI        FBS USERNAME        STATUS   OSUSER       MACHINE              MODULE                       WSEC EVENT                            SQL_ID        PREV_SQL_ID          RWO        RWF        RWB        RWR
+---------- ---------- ---------- ---------- ---------- ---------- ---------- ---------- --------------- -------- ------------ -------------------- ---------------------- ---------- -------------------------------- ------------- ------------- ---------- ---------- ---------- ----------
+         2          3         30       8381                                             SYS             INACTIVE oracle       rac18n2.rac18.local  sqlplus@rac18n2.rac18.         19 SQL*Net message from client                    13n680jm4zcs2      73444         12        131          0
+         2          3        285      16998          2         30          2         30 SYS             ACTIVE   oracle       rac18n2.rac18.local  sqlplus@rac18n2.rac18.         17 enq: TM - contention             52zupwybgxf00 6admmz6h0y9mk      73444          0          0          0
+
+Elapsed: 00:00:00.04
+[2] WAIT CHAINS
+
+  CHAIN_ID CYC      INSTANCE        SID OSID               BI         BS NUM_WAITERS IN_WAIT_SECS WAIT_EVENT_TEXT
+---------- ------ ---------- ---------- ---------- ---------- ---------- ----------- ------------ --------------------------------
+         1 FALSE           2        285 1520                2         30           0           10 enq: TM - contention
+         1 FALSE           2         30 1489                                       1           12 SQL*Net message from client
+
+Elapsed: 00:00:00.00
+[3] LOCKS
+
+   INST_ID        SID      BLOCK TY        ID1        ID2      LMODE    REQUEST      CTIME
+---------- ---------- ---------- -- ---------- ---------- ---------- ---------- ----------
+         2         30          1 TM      73444          0          3          0         19
+         2        285          0 TM      73444          0          0          6         17
+         1        288          2 TM      73444          0          3          0         20
+
+Elapsed: 00:00:00.02
+[4] LOCKED OBJECTS
+
+   INST_ID     CON_ID        SID ORACLE_USERNAME LOCKED_MODE  OBJECT_ID
+---------- ---------- ---------- --------------- ----------- ----------
+         1          3        288 SYS                       3      73444
+         2          3         30 SYS                       3      73444
+         2          3        285 SYS                       0      73444
+
+Elapsed: 00:00:00.10
+[5] TRANSACTIONS
+
+   INST_ID        SID USERNAME        STATUS   START_TIME            USED_UBLK SQL_ID        PREV_SQL_ID
+---------- ---------- --------------- -------- -------------------- ---------- ------------- -------------
+         2         30 SYS             INACTIVE 12/13/26 21:18:46             1               13n680jm4zcs2
+         1        288 SYS             INACTIVE 12/13/26 21:18:45             1               b9147cs7qh1gy
+
+Elapsed: 00:00:00.08
+[6] BLOCKER OPEN CURSORS
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         2         30 13n680jm4zcs2 UPDATE mock_lock.accounts SET balance=balance+1 WHERE acct_i
+         2         30 5x2x7y2umr3y7 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1,
+         2         30 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin
+         2         30 9s5cdq3h4nfbj select dummy from dual where  user = 'SYS' or user = 'SYSTEM
+         2         30 f0h5rpzmhju11 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('U
+
+Elapsed: 00:00:00.04
+[7] SQL TEXT
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         2        285 52zupwybgxf00 LOCK TABLE mock_lock.accounts IN EXCLUSIVE MODE
+         2         30 13n680jm4zcs2 UPDATE mock_lock.accounts SET balance=balance+1 WHERE acct_id=2
+         2        285 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.ge
+                                    t_env ('ORACLE_PDB_SID', pdb_name);            if(pdb_name is not null)
+                                        then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                    _name;             end if;          exception            when others then
+                                         NULL;          end dbms_set_pdb;
+
+
+Elapsed: 00:00:00.11
+[S1] DONE
+
+==================== SCENARIO 2: 2 CONCURRENT BLOCKERS (MULTI-CHAIN) ====================
+[S2] PROBE_CNT=2
+
+SYSTIMESTAMP                                                                INSTANCE_NAME    HOST_NAME
+--------------------------------------------------------------------------- ---------------- ----------------------------------------------------------------
+13-DEC-26 09.19.31.400515 PM +07:00                                         ORCL181          rac18n1.rac18.local
+
+Elapsed: 00:00:00.00
+[1] SESSIONS
+
+   INST_ID     CON_ID        SID    SERIAL#         BI         BS        FBI        FBS USERNAME        STATUS   OSUSER       MACHINE              MODULE                       WSEC EVENT                            SQL_ID        PREV_SQL_ID          RWO        RWF        RWB        RWR
+---------- ---------- ---------- ---------- ---------- ---------- ---------- ---------- --------------- -------- ------------ -------------------- ---------------------- ---------- -------------------------------- ------------- ------------- ---------- ---------- ---------- ----------
+         1          3         56      33211          2         30          2         30 SYS             ACTIVE   oracle       rac18n1.rac18.local  sqlplus@rac18n1.rac18.         17 enq: TX - row lock contention    6w49366gqbabh 6admmz6h0y9mk      73444         12        131         19
+         1          3        288      62560                                             SYS             INACTIVE oracle       rac18n1.rac18.local  sqlplus@rac18n1.rac18.         19 SQL*Net message from client                    2qcn35a6am87r         -1          0          0          0
+         2          3         30      30008                                             SYS             INACTIVE oracle       rac18n2.rac18.local  sqlplus@rac18n2.rac18.         19 SQL*Net message from client                    cj94v0jcuvdyc      73446         12        147          0
+         2          3        285        392          1        288          1        288 SYS             ACTIVE   oracle       rac18n2.rac18.local  sqlplus@rac18n2.rac18.         17 enq: TX - row lock contention    c1c63hxk4389k 6admmz6h0y9mk      73444         12        131          9
+
+Elapsed: 00:00:00.02
+[2] WAIT CHAINS
+
+  CHAIN_ID CYC      INSTANCE        SID OSID               BI         BS NUM_WAITERS IN_WAIT_SECS WAIT_EVENT_TEXT
+---------- ------ ---------- ---------- ---------- ---------- ---------- ----------- ------------ --------------------------------
+         1 FALSE           2        285 4495                1        288           0            8 enq: TX - row lock contention
+         1 FALSE           1        288 22665                                      1           10 SQL*Net message from client
+         2 FALSE           1         56 22788               2         30           0            8 enq: TX - row lock contention
+         2 FALSE           2         30 4155                                       1           10 SQL*Net message from client
+
+Elapsed: 00:00:00.00
+[3] LOCKS
+
+   INST_ID        SID      BLOCK TY        ID1        ID2      LMODE    REQUEST      CTIME
+---------- ---------- ---------- -- ---------- ---------- ---------- ---------- ----------
+         1         56          0 TX     131099        699          0          6         17
+         1        288          2 TX    1310738         55          6          0         19
+         2        285          0 TX    1310738         55          0          6         18
+         2         30          2 TX     131099        699          6          0         19
+
+Elapsed: 00:00:00.04
+[4] LOCKED OBJECTS
+
+   INST_ID     CON_ID        SID ORACLE_USERNAME LOCKED_MODE  OBJECT_ID
+---------- ---------- ---------- --------------- ----------- ----------
+         1          3         56 SYS                       3      73444
+         1          3        288 SYS                       3      73444
+         1          3        288 SYS                       3      73446
+         2          3         30 SYS                       3      73444
+         2          3         30 SYS                       3      73446
+         2          3        285 SYS                       3      73444
+
+6 rows selected.
+
+Elapsed: 00:00:00.14
+[5] TRANSACTIONS
+
+   INST_ID        SID USERNAME        STATUS   START_TIME            USED_UBLK SQL_ID        PREV_SQL_ID
+---------- ---------- --------------- -------- -------------------- ---------- ------------- -------------
+         1        288 SYS             INACTIVE 12/13/26 21:19:11             1               2qcn35a6am87r
+         2         30 SYS             INACTIVE 12/13/26 21:19:12             1               cj94v0jcuvdyc
+
+Elapsed: 00:00:00.12
+[6] BLOCKER OPEN CURSORS
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         1        288 2qcn35a6am87r UPDATE mock_lock.orders SET amount=amount+1 WHERE order_id=1
+         1        288 5x2x7y2umr3y7 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1,
+         1        288 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin
+         1        288 9s5cdq3h4nfbj select dummy from dual where  user = 'SYS' or user = 'SYSTEM
+         1        288 f0h5rpzmhju11 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('U
+         2         30 cj94v0jcuvdyc UPDATE mock_lock.orders SET amount=amount+1 WHERE order_id=1
+         2         30 5x2x7y2umr3y7 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1,
+         2         30 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin
+         2         30 9s5cdq3h4nfbj select dummy from dual where  user = 'SYS' or user = 'SYSTEM
+         2         30 f0h5rpzmhju11 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('U
+
+10 rows selected.
+
+Elapsed: 00:00:00.05
+[7] SQL TEXT
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         1        288 2qcn35a6am87r UPDATE mock_lock.orders SET amount=amount+1 WHERE order_id=101
+         2        285 c1c63hxk4389k UPDATE mock_lock.accounts SET balance=balance+2 WHERE acct_id=10
+         1         56 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.ge
+                                    t_env ('ORACLE_PDB_SID', pdb_name);            if(pdb_name is not null)
+                                        then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                    _name;             end if;          exception            when others then
+                                         NULL;          end dbms_set_pdb;
+
+         2        285 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.ge
+                                    t_env ('ORACLE_PDB_SID', pdb_name);            if(pdb_name is not null)
+                                        then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                    _name;             end if;          exception            when others then
+                                         NULL;          end dbms_set_pdb;
+
+         1         56 6w49366gqbabh UPDATE mock_lock.accounts SET balance=balance+2 WHERE acct_id=20
+         2         30 cj94v0jcuvdyc UPDATE mock_lock.orders SET amount=amount+1 WHERE order_id=102
+
+6 rows selected.
+
+Elapsed: 00:00:00.19
+[S2] DONE
+
+==================== SCENARIO 3: UL ENQUEUE (DBMS_LOCK) ====================
+[S3] PROBE_CNT=1
+
+SYSTIMESTAMP                                                                INSTANCE_NAME    HOST_NAME
+--------------------------------------------------------------------------- ---------------- ----------------------------------------------------------------
+13-DEC-26 09.19.56.887250 PM +07:00                                         ORCL181          rac18n1.rac18.local
+
+Elapsed: 00:00:00.00
+[1] SESSIONS
+
+   INST_ID     CON_ID        SID    SERIAL#         BI         BS        FBI        FBS USERNAME        STATUS   OSUSER       MACHINE              MODULE                       WSEC EVENT                            SQL_ID        PREV_SQL_ID          RWO        RWF        RWB        RWR
+---------- ---------- ---------- ---------- ---------- ---------- ---------- ---------- --------------- -------- ------------ -------------------- ---------------------- ---------- -------------------------------- ------------- ------------- ---------- ---------- ---------- ----------
+         1          3        288      25051                                             SYS             ACTIVE   oracle       rac18n1.rac18.local  sqlplus@rac18n1.rac18.         19 PL/SQL lock timer                0wcwhsqadsu4w 6admmz6h0y9mk         -1          0          0          0
+         2          3         30      32090          1        288          1        288 SYS             ACTIVE   oracle       rac18n2.rac18.local  sqlplus@rac18n2.rac18.         17 enq: UL - contention             cwhckx933a5m2 6admmz6h0y9mk         -1          0          0          0
+
+Elapsed: 00:00:00.02
+[2] WAIT CHAINS
+
+  CHAIN_ID CYC      INSTANCE        SID OSID               BI         BS NUM_WAITERS IN_WAIT_SECS WAIT_EVENT_TEXT
+---------- ------ ---------- ---------- ---------- ---------- ---------- ----------- ------------ --------------------------------
+         1 FALSE           2         30 6227                1        288           0            7 enq: UL - contention
+         1 FALSE           1        288 23955                                      1            9 PL/SQL lock timer
+
+Elapsed: 00:00:00.00
+[3] LOCKS
+
+   INST_ID        SID      BLOCK TY        ID1        ID2      LMODE    REQUEST      CTIME
+---------- ---------- ---------- -- ---------- ---------- ---------- ---------- ----------
+         1        288          2 UL      99999          0          6          0         20
+         2         30          0 UL      99999          0          0          6         17
+
+Elapsed: 00:00:00.02
+[4] LOCKED OBJECTS
+
+no rows selected
+
+Elapsed: 00:00:00.01
+[5] TRANSACTIONS
+
+no rows selected
+
+Elapsed: 00:00:00.01
+[6] BLOCKER OPEN CURSORS
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         1        288 0wcwhsqadsu4w DECLARE v NUMBER; BEGIN v := DBMS_LOCK.REQUEST(99999, DBMS_L
+         1        288 5x2x7y2umr3y7 select decode(upper(failover_method), NULL, 0 , 'BASIC', 1,
+         1        288 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin
+         1        288 9s5cdq3h4nfbj select dummy from dual where  user = 'SYS' or user = 'SYSTEM
+         1        288 f0h5rpzmhju11 select SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('U
+
+Elapsed: 00:00:00.03
+[7] SQL TEXT
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         2         30 cwhckx933a5m2 DECLARE v NUMBER; BEGIN v := DBMS_LOCK.REQUEST(99999, DBMS_LOCK.X_MODE, 30, TRUE
+                                    ); v := DBMS_LOCK.RELEASE(99999); END;
+
+         1        288 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.ge
+                                    t_env ('ORACLE_PDB_SID', pdb_name);            if(pdb_name is not null)
+                                        then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                    _name;             end if;          exception            when others then
+                                         NULL;          end dbms_set_pdb;
+
+         2         30 6admmz6h0y9mk declare          pdb_name varchar2(64);          begin            DBMS_SYSTEM.ge
+                                    t_env ('ORACLE_PDB_SID', pdb_name);            if(pdb_name is not null)
+                                        then               EXECUTE IMMEDIATE 'alter session set container = ' || pdb
+                                    _name;             end if;          exception            when others then
+                                         NULL;          end dbms_set_pdb;
+
+         1        288 0wcwhsqadsu4w DECLARE v NUMBER; BEGIN v := DBMS_LOCK.REQUEST(99999, DBMS_LOCK.X_MODE, 60, TRUE
+                                    ); DBMS_LOCK.SLEEP(24); v := DBMS_LOCK.RELEASE(99999); END;
+
+
+Elapsed: 00:00:00.10
+[S3] DONE
+
+==================== SCENARIO 4: REAL CROSS-NODE DEADLOCK (ORA-00060) ====================
+[S4] Node1 session output: 1 row updated. ORA-00060: deadlock detected while waiting for resource 
+[S4] Node2 session output: 1 row updated. 1 row updated. 
+[S4] Alert log verification (ORA-00060 / Deadlock on rac18n1 & rac18n2):
+Global Enqueue Services Deadlock detected (DID = 4_0_5). More information in file
+ /u01/app/oracle/diag/rdbms/orcl18/ORCL181/trace/ORCL181_lmd0_4315.trc.
+Global Enqueue Services Deadlock detected (DID = 4_0_6). More information in file
+ /u01/app/oracle/diag/rdbms/orcl18/ORCL181/trace/ORCL181_lmd0_4315.trc.
+Global Enqueue Services Deadlock detected (DID = 4_0_7). More information in file
+ /u01/app/oracle/diag/rdbms/orcl18/ORCL181/trace/ORCL181_lmd0_4315.trc.
+Global Enqueue Services Deadlock detected (DID = 4_0_8). More information in file
+ /u01/app/oracle/diag/rdbms/orcl18/ORCL181/trace/ORCL181_lmd0_4315.trc.
+
+==================== FINAL GV$SQL STATS (ALL 8 QUERIES) ====================
+
+   INST_ID SQL_ID        EXECUTIONS     AVG_MS     CPU_MS DISK_READS BUFFER_GETS SQL_TXT
+---------- ------------- ---------- ---------- ---------- ---------- ----------- --------------------------------------------------
+         1 5vjvvv2g6h8mz         38        8.4        3.7          0         618 SELECT /* LOCKMON_0 */ COUNT(*) FROM gv$session WH
+         1 1vwh3ptrxp89p         10       16.4        8.8          0         942 SELECT /* LOCKMON_1 */ inst_id, con_id, sid, seria
+         1 a126vqwqvyy6v         12         .5         .4          0          96 SELECT /* LOCKMON_2 */ chain_id, chain_is_cycle cy
+         1 ayc6k95y2zqg8         17       25.6       14.6          0        9030 SELECT /* LOCKMON_3 */ inst_id, sid, block, type,
+         1 1d2aas2j2600j         10         50       35.8          0       10834 SELECT /* LOCKMON_4 */ l.inst_id, l.con_id, l.sess
+         1 8ztu7zzrcd0sg         12       39.6       25.5          0       10631 SELECT /* LOCKMON_5 */ s.inst_id, s.sid, s.usernam
+         1 d92h06ukuavqp          7       24.4       16.6          0         314 SELECT /* LOCKMON_6 */ inst_id, sid, sql_id, sql_t
+         1 0418pmhnjarz1         12       76.5       54.6          0        7848 SELECT /* LOCKMON_7 */ s.inst_id, s.sid, q.sql_id,
+
+8 rows selected.
+
+==================== REGRESSION COMPLETE ====================
+
+==================== SCENARIO 5: DBMS_SCHEDULER 3-JOB BATCH COLLISION (CRON AUTO-CAPTURE) ====================
+
+SYSTIMESTAMP                                                                INSTANCE_NAME    HOST_NAME
+--------------------------------------------------------------------------- ---------------- ----------------------------------------------------------------
+13-DEC-26 10.38.16.918859 PM +07:00                                         ORCL181          rac18n1.rac18.local
+
+Elapsed: 00:00:00.00
+[1] SESSIONS
+
+   INST_ID     CON_ID        SID    SERIAL#         BI         BS        FBI        FBS USERNAME        STATUS   OSUSER       MACHINE              MODULE                       WSEC EVENT                            SQL_ID        PREV_SQL_ID          RWO        RWF        RWB        RWR
+---------- ---------- ---------- ---------- ---------- ---------- ---------- ---------- --------------- -------- ------------ -------------------- ---------------------- ---------- -------------------------------- ------------- ------------- ---------- ---------- ---------- ----------
+         1          3        284      28673                                             SYS             ACTIVE   oracle       rac18n1.rac18.local  DBMS_SCHEDULER                 30 PL/SQL lock timer                1jt6k6sa1uj11 c1bfbz2vc7q5g         -1          0          0          0
+         1          3        291       7138          1        284          1        284 SYS             ACTIVE   oracle       rac18n1.rac18.local  DBMS_SCHEDULER                 28 enq: TX - row lock contention    a2qnbhfvurqta b9c6ffh8tc71f      73446         12        148        213
+         2          3         30      12853          1        284          1        284 SYS             ACTIVE   oracle       rac18n2.rac18.local  DBMS_SCHEDULER                 28 enq: TX - row lock contention    dt7y2825264cg b9c6ffh8tc71f      73444         12        133         94
+
+Elapsed: 00:00:00.04
+[2] LOCKS
+
+   INST_ID        SID      BLOCK TY        ID1        ID2      LMODE    REQUEST      CTIME
+---------- ---------- ---------- -- ---------- ---------- ---------- ---------- ----------
+         1        284          1 TX    1179663         76          6          0         30
+         1        291          0 TX    1179663         76          0          6         28
+         2         30          0 TX    1179663         76          0          6         28
+
+Elapsed: 00:00:00.02
+[3] LOCKED OBJECTS
+
+   INST_ID     CON_ID        SID ORACLE_USERNAME LOCKED_MODE  OBJECT_ID
+---------- ---------- ---------- --------------- ----------- ----------
+         1          3        284 SYS                       3      73444
+         1          3        284 SYS                       3      73446
+         1          3        291 SYS                       3      73446
+         2          3         30 SYS                       3      73444
+
+Elapsed: 00:00:00.08
+[4] TRANSACTIONS
+
+   INST_ID        SID USERNAME        STATUS   START_TIME            USED_UBLK SQL_ID        PREV_SQL_ID
+---------- ---------- --------------- -------- -------------------- ---------- ------------- -------------
+         1        284 SYS             ACTIVE   12/13/26 22:37:46             1 1jt6k6sa1uj11 c1bfbz2vc7q5g
+
+Elapsed: 00:00:00.04
+[5] BLOCKER OPEN CURSORS
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         1        284 1gfaj4z5hn1kf delete from dependency$ where d_obj#=:1
+         1        284 20vv6ttajyjzq delete from access$ where d_obj#=:1
+         1        284 4u0mfrm7ps08t UPDATE MOCK_LOCK.ORDERS SET AMOUNT = AMOUNT + 1 WHERE ORDER_
+         1        284 75dnxukppvz59 UPDATE MOCK_LOCK.ACCOUNTS SET BALANCE = BALANCE + 1 WHERE AC
+         1        284 g4gp07gt2z920 update sys.scheduler$_job set  last_start_date = :1, running
+         1        284 03guhbfpak0w7 select /*+ index(idl_ub1$ i_idl_ub11) */ piece#,length,piece
+         1        284 3un99a0zwp4vd select owner#,name,namespace,remoteowner,linkname,p_timestam
+         1        284 5dqz0hqtp9fru select /*+ connect_by_filtering index(sysauth$ i_sysauth1) *
+         1        284 622ufbrgvxdc7 select decode(u.type#, 2, u.ext_username, u.name), o.name,
+         1        284 8swypbbr0m372 select order#,columns,types from access$ where d_obj#=:1
+         1        284 9tt2m0mpc2qqp select /*+ index(idl_char$ i_idl_char1) */ piece#,length,pie
+         1        284 a3jpjzh7mtwwp select /*+ index(idl_ub2$ i_idl_ub21) */ piece#,length,piece
+         1        284 c1bfbz2vc7q5g SELECT COUNT(*) FROM MOCK_LOCK.ACCOUNTS WHERE ACCT_ID <= 20
+         1        284 fh5ufah919kun select /*+ index(idl_sb4$ i_idl_sb41) */ piece#,length,piece
+
+14 rows selected.
+
+Elapsed: 00:00:00.02
+[6] SQL TEXT
+
+   INST_ID        SID SQL_ID        SQL_TEXT
+---------- ---------- ------------- --------------------------------------------------------------------------------
+         1        284 1gfaj4z5hn1kf delete from dependency$ where d_obj#=:1
+         1        284 20vv6ttajyjzq delete from access$ where d_obj#=:1
+         1        284 g4gp07gt2z920 update sys.scheduler$_job set  last_start_date = :1, running_instance = :2, runn
+                                    ing_slave = :3, job_status = :4 where  obj# = :5
+
+         1        291 b9c6ffh8tc71f BEGIN dbms_output.enable(NULL); END;
+         2         30 dt7y2825264cg UPDATE MOCK_LOCK.ACCOUNTS SET BALANCE=BALANCE+10 WHERE ACCT_ID=950
+         1        284 75dnxukppvz59 UPDATE MOCK_LOCK.ACCOUNTS SET BALANCE = BALANCE + 1 WHERE ACCT_ID = :B1
+         1        284 4u0mfrm7ps08t UPDATE MOCK_LOCK.ORDERS SET AMOUNT = AMOUNT + 1 WHERE ORDER_ID = :B1
+         1        291 a2qnbhfvurqta UPDATE MOCK_LOCK.ORDERS SET AMOUNT=AMOUNT+5 WHERE ORDER_ID=950
+         1        284 c1bfbz2vc7q5g SELECT COUNT(*) FROM MOCK_LOCK.ACCOUNTS WHERE ACCT_ID <= 20
+         2         30 b9c6ffh8tc71f BEGIN dbms_output.enable(NULL); END;
+         1        284 1jt6k6sa1uj11 DECLARE job BINARY_INTEGER := :job;  next_date TIMESTAMP WITH TIME ZONE := :myda
+                                    te;  broken BOOLEAN := FALSE;  job_name VARCHAR2(128) := :job_name;  job_subname
+                                     VARCHAR2(128) := :job_subname;  job_owner VARCHAR2(128) := :job_owner;  job_sta
+                                    rt TIMESTAMP WITH TIME ZONE := :job_start;  job_scheduled_start TIMESTAMP WITH T
+                                    IME ZONE := :job_scheduled_start;  window_start TIMESTAMP WITH TIME ZONE := :win
+                                    dow_start;  window_end TIMESTAMP WITH TIME ZONE := :window_end;  chain_id VARCHA
+                                    R2(14) :=  :chainid;  credential_owner VARCHAR2(128) := :credown;  credential_na
+                                    me  VARCHAR2(128) := :crednam;  destination_owner VARCHAR2(128) := :destown;  de
+                                    stination_name VARCHAR2(128) := :destnam;  job_dest_id varchar2(14) := :jdestid;
+                                      log_id number := :log_id;  BEGIN  BEGIN mock_lock.sp_lock_h2_multi_tbl(950, 95
+                                    0, 34); END;  :mydate := next_date; IF broken THEN :b := 1; ELSE :b := 0; END IF
+                                    ; END;
+
+
+11 rows selected.
+
+Elapsed: 00:00:00.09
+[7] WAIT CHAINS
+
+  CHAIN_ID CYC      INSTANCE        SID OSID               BI         BS NUM_WAITERS IN_WAIT_SECS WAIT_EVENT_TEXT
+---------- ------ ---------- ---------- ---------- ---------- ---------- ----------- ------------ --------------------------------
+         1 FALSE           2         30 12064               1        284           0           27 enq: TX - row lock contention
+         1 FALSE           1        284 32175                                      2           30 PL/SQL lock timer
+         2 FALSE           1        291 32177               1        284           0           28 enq: TX - row lock contention
+
+Elapsed: 00:00:00.00

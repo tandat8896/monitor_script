@@ -15,12 +15,12 @@ Tài liệu này hướng dẫn từng bước chuyển `mon.sh` từ kết nố
 
 > **Lưu ý về mật khẩu hết hạn:** Nên gán profile service-account (hoặc kiểm tra `PASSWORD_LIFE_TIME`) theo chính sách bảo mật nội bộ để tránh script bị lỗi `ORA-28001` sau 180 ngày.
 
-### Trường hợp A: Production **Non-CDB** (mục tiêu triển khai chính)
-Đăng nhập `sqlplus / as sysdba` và chạy:
+### Trường hợp A: Production **Non-CDB** (dùng với bộ script [`non-cdb/`](non-cdb/))
+Đăng nhập `sqlplus / as sysdba` và chạy (**chỉ đúng 10 quyền `SELECT` chuẩn — không cần `cdb_objects`, không cần `SYS.*$`**):
 ```sql
 CREATE USER mon_lock_ro IDENTIFIED BY "<MAT_KHAU_MANH>";
 
-GRANT CREATE SESSION           TO mon_lock_ro;
+GRANT CREATE SESSION                  TO mon_lock_ro;
 GRANT SELECT ON sys.gv_$session       TO mon_lock_ro;
 GRANT SELECT ON sys.gv_$lock          TO mon_lock_ro;
 GRANT SELECT ON sys.gv_$locked_object TO mon_lock_ro;
@@ -31,9 +31,8 @@ GRANT SELECT ON sys.v_$wait_chains    TO mon_lock_ro;
 GRANT SELECT ON sys.v_$instance       TO mon_lock_ro;
 GRANT SELECT ON sys.v_$database       TO mon_lock_ro;
 GRANT SELECT ON sys.dba_objects       TO mon_lock_ro;
-GRANT SELECT ON sys.cdb_objects       TO mon_lock_ro;
 ```
-> *Tại sao Non-CDB vẫn cần `GRANT SELECT ON sys.cdb_objects`?* Vì `diag.sql` dùng chung 1 file cho cả Non-CDB lẫn CDB/PDB (`CASE WHEN con_id = 0 THEN dba_objects ELSE cdb_objects END`). Oracle biên dịch cả 2 nhánh lúc parse SQL; trên Oracle 18c Non-CDB view `sys.cdb_objects` có sẵn nên chỉ cần cấp quyền `SELECT` là chạy sạch không lỗi `ORA-00942`.
+> *Đã kiểm chứng thực tế trên Oracle 18c SE2 Non-CDB (`NCDB18`, `CDB = NO`, `CON_ID = 0`): `mon_lock_ro` chạy sạch 100% `non-cdb/probe.sql` & `non-cdb/diag.sql` với `0` lỗi `ORA-/SP2-`, `ORA-00942` trên bảng nghiệp vụ và `ADUMP DELTA = 0` (xem [`outputs/noncdb_verification.txt`](outputs/noncdb_verification.txt)).*
 
 ### Trường hợp B: Lab hoặc hệ thống **CDB / PDB** (như `ORCL18` / `PDB1`)
 Đăng nhập `sqlplus / as sysdba` tại `CDB$ROOT` và chạy:

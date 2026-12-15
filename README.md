@@ -4,14 +4,15 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 
 ---
 
-## 1. Phạm vi & Khác biệt Môi trường (Lab vs Production)
-| Hạng mục | Môi trường Lab kiểm thử | Môi trường Production mục tiêu |
-|---|---|---|
-| **Phiên bản DB** | Oracle Database 18c SE2 RAC (18.3.0.0.0), 2-node (`rac18n1` / `rac18n2`) | Oracle Database 18c SE2 RAC |
-| **Kiến trúc** | **CDB / PDB** (`ORCL18`, `PDB1` với `con_id = 3`, bảng test `MOCK_LOCK.ACCOUNTS`, `MOCK_LOCK.ORDERS`) | **Non-CDB** (`con_id = 0`) |
-| **Cách tra tên Object & `ROWID` trong `diag.sql`** | Tự động đi nhánh `ELSE` (`cdb_objects` cho `con_id > 0`) | Tự động đi nhánh `WHEN con_id = 0` (`dba_objects` qua index `I_OBJ1`/`I_USER#`, chỉ cần quyền `SELECT` chuẩn, **không cần cấp quyền bảng `SYS.*$`**) |
+## 1. Cấu trúc 2 Bộ Script Tách Biệt (`non-cdb/` vs `cdb/`)
+Để tối ưu hiệu năng và tối giản quyền Read-Only cho từng kiến trúc, repo tách rõ thành **2 bộ script độc lập**:
 
-> **Thiết kế tương thích kép & Read-Only chuẩn:** Cùng 1 file `diag.sql` chạy được trên cả **Non-CDB** (`dba_objects`) lẫn **CDB/PDB** (`cdb_objects`), tương thích hoàn toàn với tài khoản DB Read-Only quyền tối thiểu qua Oracle Wallet (xem [`WALLET_READONLY_GUIDE.md`](WALLET_READONLY_GUIDE.md)).
+| Thư mục | Môi trường áp dụng | Cách tra Object & `ROWID` | Quyền DB tối thiểu (Wallet) | Trạng thái kiểm chứng |
+|---|---|---|---|---|
+| **[`non-cdb/`](non-cdb/)** *(Production mục tiêu)* | **Oracle 18c SE2 RAC Non-CDB** (`CDB = NO`, `con_id = 0`) | Thuần **`DBA_OBJECTS`** (index `I_OBJ1`/`I_USER#`, **0 `CDB_OBJECTS`**, **0 `SYS.*$`**) | User `mon_lock_ro` + **10 quyền `SELECT` chuẩn** | **PASS trực tiếp trên Non-CDB thật `NCDB18`** ([`outputs/noncdb_verification.txt`](outputs/noncdb_verification.txt)) |
+| **[`cdb/`](cdb/)** *(Lab / Multitenant)* | **Oracle 18c SE2 RAC CDB/PDB** (`CDB = YES`, `con_id > 0`) | **`CDB_OBJECTS`** lọc theo `con_id` (tương thích kép `con_id = 0` với `DBA_OBJECTS`) | Common user `c##mon_lock_ro` (`CONTAINER=ALL`) + `SET CONTAINER_DATA=ALL` | **PASS Soak Test 8 giờ liên tục (70/70 OK, 0 lỗi, H3 `adump +0`)** ([`outputs/SOAK_8H_V2_WALLET_REPORT.md`](outputs/SOAK_8H_V2_WALLET_REPORT.md)) |
+
+> **Chọn bộ nào khi triển khai Production Non-CDB?** Copy đúng 3 file trong thư mục **[`non-cdb/`](non-cdb/)** (`mon.sh`, `probe.sql`, `diag.sql`). Bộ `non-cdb/` gọn hơn, không cần cấp quyền `cdb_objects`, và giảm hàng chục lần `buffer_gets` so với truy vấn `cdb_objects` đa container.
 
 ---
 
@@ -23,13 +24,16 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 
 ---
 
-## 3. Cấu trúc Script, Tham số Cấu hình & Đồng bộ `sha256sum`
-| File | Vai trò | `sha256sum` (đồng bộ giữa repo và `/home/oracle/monitor_script/` trên lab) |
-|---|---|---|
-| [`mon.sh`](mon.sh) | Điều phối cron 15s, `umask 077`, `flock -n -o`, tự dùng Oracle Wallet cô lập (`/@MON_LOCK_RO`) nếu có hoặc fallback `/ as sysdba`, `timeout` êm ái (chỉ `SIGTERM`, **không `SIGKILL`**), `sqlplus -s -L`, validate chặt output 2 số nguyên của probe, chỉ ghi cooldown `LONG_TX` sau khi capture thành công, xoay vòng `monitor.log` & dọn log cũ | `1f2a446450d555f173e85253e4999ffe60a7c6e6fc95f7e132ce844fb5d655da` |
-| [`probe.sql`](probe.sql) | Quét nhẹ `GV$SESSION` (`state = 'WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`start_date <= SYSDATE - &2/1440`), trả về `<LOCK_CNT> <LONGTX_CNT>` | `acca44bd48102dff406db002b95b5f41d6c4cef2890fc20b3c15003f4b95d53a` |
-| [`diag.sql`](diag.sql) | Thu thập 7 block bằng chứng (`WHENEVER SQLERROR CONTINUE`, kết thúc bằng `=== DIAG_COMPLETE ===`; kiểm tra chặt `state='WAITING'` + `enq: TX - row lock%` trước khi dựng `ROWID`; `obj_match` gắn đúng từng `(inst_id, sid, con_id)` blocker; chỉ dùng `DBA_OBJECTS`/`CDB_OBJECTS` chuẩn không cần `SYS.*$`; không pre-aggregate toàn bộ `GV$SQL`) | `1a59ed001ef10e98a3a3c7cee87c5e772a1612183c0fda009baf0979e35ba4e3` |
-| [`WALLET_READONLY_GUIDE.md`](WALLET_READONLY_GUIDE.md) | Hướng dẫn từng bước tạo user DB Read-Only (`mon_lock_ro` / `c##mon_lock_ro`) + Oracle Auto-Login Wallet cô lập (`$DIR/wallet/`) — triệt tiêu `adump` (`DELTA = 0`), `ISDBA = FALSE`, `ORA-00942` trên mọi bảng nghiệp vụ | *(tài liệu hướng dẫn)* |
+## 3. Danh sách Script, Tham số Cấu hình & `sha256sum`
+| File | Bộ | Vai trò | `sha256sum` |
+|---|---|---|---|
+| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron 15s, `umask 077`, `flock -n -o`, tự dùng Oracle Wallet (`/@MON_LOCK_RO`) hoặc fallback `/ as sysdba`, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `14dc0c4da1538dd36625f37381d0fc60d7b5c17535937a015d820936d759f4d7` |
+| [`non-cdb/probe.sql`](non-cdb/probe.sql) | **Non-CDB** | Quét nhẹ `GV$SESSION` (`state='WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`>= &2` phút) | `94b6557884b44256bfe871f3a979877e2870f395de85133abd9642f9699e2c23` |
+| [`non-cdb/diag.sql`](non-cdb/diag.sql) | **Non-CDB** | Thu thập 7 block bằng chứng thuần **`DBA_OBJECTS`** (`0 CDB_OBJECTS`, `0 SYS.*$`, `WHENEVER SQLERROR CONTINUE`, `=== DIAG_COMPLETE ===`, guard chặt `LOCKED_ROWID`, per-blocker `OBJ_MATCH`) | `ab68d85092499dd70f87ba1d306d64106ca50204233c8fb2432b668e8586157e` |
+| [`cdb/mon.sh`](cdb/mon.sh) | **CDB/PDB** | Bản điều phối CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `1f2a446450d555f173e85253e4999ffe60a7c6e6fc95f7e132ce844fb5d655da` |
+| [`cdb/probe.sql`](cdb/probe.sql) | **CDB/PDB** | Probe CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `acca44bd48102dff406db002b95b5f41d6c4cef2890fc20b3c15003f4b95d53a` |
+| [`cdb/diag.sql`](cdb/diag.sql) | **CDB/PDB** | Diagnostic CDB/PDB (`CDB_OBJECTS` theo `con_id`, đã qua Soak Test 8 giờ) | `1a59ed001ef10e98a3a3c7cee87c5e772a1612183c0fda009baf0979e35ba4e3` |
+| [`WALLET_READONLY_GUIDE.md`](WALLET_READONLY_GUIDE.md) | **Chung** | Hướng dẫn từng bước tạo user Read-Only (`mon_lock_ro` / `c##mon_lock_ro`) + Oracle Wallet cô lập (`ADUMP DELTA = 0`) | *(hướng dẫn)* |
 
 ### Các tham số cấu hình tập trung ở đầu `mon.sh` (không hard-code trong SQL)
 | Biến trong `mon.sh` | Giá trị mặc định | Ý nghĩa |
@@ -65,10 +69,11 @@ srvctl config database -d <DB_NAME> | grep "Oracle home"  # Lấy ORACLE_HOME
 df -h /home/oracle                                        # Kiểm tra dung lượng trống (> 2 GB)
 ls -1 $ORACLE_BASE/admin/*/adump 2>/dev/null | wc -l      # Ghi nhận baseline adump
 
-# Bước 2: Cài 3 file script vào /home/oracle/monitor_script/
+# Bước 2: Copy đúng bộ script (Production Non-CDB dùng non-cdb/; CDB/PDB dùng cdb/)
 mkdir -p /home/oracle/monitor_script && chmod 700 /home/oracle/monitor_script
-cp mon.sh probe.sql diag.sql /home/oracle/monitor_script/
+cp non-cdb/mon.sh non-cdb/probe.sql non-cdb/diag.sql /home/oracle/monitor_script/
 # Chỉnh ORACLE_SID và ORACLE_HOME ở dòng 16-17 trong mon.sh
+# (Khuyến nghị cấu hình thêm Wallet Read-Only theo WALLET_READONLY_GUIDE.md để ADUMP = 0)
 
 # Bước 3: Kiểm tra cú pháp & Dry-run trước khi bật cron
 bash -n /home/oracle/monitor_script/mon.sh
@@ -154,10 +159,15 @@ Xem toàn văn không cắt tại [`outputs/v2_review_verification.txt`](outputs
 ---
 
 ## 7. Bằng chứng Kiểm chứng & Tài liệu Output
-- [`outputs/v2_review_verification.txt`](outputs/v2_review_verification.txt) — **Kiểm chứng trực tiếp bản V2 mới nhất** trên lab RAC 18c: `sha256sum` đồng bộ repo ↔ `rac18n1`, mô phỏng validate `probe.sql` (kể cả `SP2-0310` & output rỗng), test Multi-Blocker 2 bảng độc lập (chứng minh `OBJ=Y` không match nhầm chéo blocker + `ROWID` chỉ dựng cho nạn nhân `WAITING` trên `enq: TX - row lock%` + giải mã `ROWID` ra `ACCT_ID=45` & `ORDER_ID=101`), test `LONG_TX` độc lập (0 waiter), `[4] TRANSACTIONS` nguyên vẹn, `EXPLAIN PLAN` của `[5]`, và **bảng benchmark `GV$SQL` riêng của chính bản V2**.
-- [`outputs/SOAK_5H_STORED_PROC_REPORT.md`](outputs/SOAK_5H_STORED_PROC_REPORT.md) — *(Tham khảo lịch sử bản V1 trước khi mở rộng `LONG_TX`)* Báo cáo Soak Test 5 giờ (63/63 `OK`, `0 FAIL`, `0` disk reads); số liệu hiệu năng bản V2 xem riêng tại [`outputs/v2_review_verification.txt`](outputs/v2_review_verification.txt) và cần đo thêm Dry-run/Soak Test trên đúng bản V2 trước khi chốt tải Production.
-- [`outputs/regression_evidence.txt`](outputs/regression_evidence.txt) — *(Tham khảo hồi quy 5 kịch bản trên bản V1: `TM Enqueue`, Multi-Blocker, `UL Enqueue`, `ORA-00060`, 3-job `DBMS_SCHEDULER`.)*
-- [`outputs/sample_lock_output_h5_storm.log`](outputs/sample_lock_output_h5_storm.log) — *(Tham khảo file log mẫu từ bão lock 3 tầng H5 bản V1.)*
+- **[`outputs/noncdb_verification.txt`](outputs/noncdb_verification.txt) — Kiểm chứng trực tiếp bộ [`non-cdb/`](non-cdb/) trên Oracle 18c SE2 Non-CDB thật (`NCDB18`, `CDB = NO`, `CON_ID = 0`, `control_management_pack_access = NONE`):**
+  - User `mon_lock_ro` (chỉ 10 quyền `SELECT` chuẩn, không `cdb_objects`, không `SYS.*$`) qua Oracle Wallet `/@MON_LOCK_RO`: `IS_DBA = FALSE`, `ORA-00942` trên bảng nghiệp vụ `app_demo.accounts`, **`ADUMP DELTA = 0`**.
+  - Multi-Blocker + Hidden DML (`SELECT` che khuất + `/*+ NO_PARALLEL */` hint): bắt chuẩn 2 blocker độc lập, `OBJ = Y` cô lập từng blocker, giải mã 2 `LOCKED_ROWID` ra đúng `ACCT_ID = 45` & `ORDER_ID = 101`, `LOCKED_ROWID = NULL` cho blocker và cho `TM Enqueue` (Mode 3 vs 6).
+  - Standalone `LONG_TX` (`0 1`, `TX_FLAG = LONG_TX`) + kiểm chứng cooldown chống spam (`BEFORE=1 AFTER=1`).
+  - Benchmark `GV$SQL` warm trên `NCDB18` (single-instance Non-CDB): `probe.sql` **`1.7 ms` (`0.9 ms` CPU, `4` gets)**; tổng cả 7 block `diag.sql` **`99.5 ms` (`94.9 ms` CPU, `315` gets, `0 DISK_READS`)**; `EXPLAIN PLAN` tra `DBA_OBJECTS` dùng `I_OBJ1` (`Cost = 2`). *(Lưu ý: thời gian thực tế trên Production RAC đông session sẽ tăng theo số session/shared pool, cần đo lại bằng câu query `GV$SQL` bên dưới khi dry-run.)*
+- **[`outputs/SOAK_8H_V2_WALLET_REPORT.md`](outputs/SOAK_8H_V2_WALLET_REPORT.md) — Báo cáo Soak Test 8 giờ liên tục cho bộ [`cdb/`](cdb/) + Oracle Wallet (`/@MON_LOCK_RO`) trên 2-node RAC 18c (`rac18n1`/`rac18n2`):**
+  - Hoàn tất **8/8 giờ (`8h0m59s`)**: **`+70/70 OK`** (`68 LOCK` + `2 LONG_TX` 5.5 phút), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, giờ yên tĩnh **H3 (`60 phút`, 240 probe): `+0 OK` (`0` false positive) & `adump +0 (+0 MB)`**, `probe` trung bình **`8.0 ms` (`4.2 ms` CPU)**, RAM & ASM `+DATA`/`+FRA` đi ngang suốt 8 giờ.
+- [`outputs/v2_review_verification.txt`](outputs/v2_review_verification.txt) — Kiểm chứng 7 điểm review kỹ thuật trên 2-node RAC CDB.
+- [`outputs/SOAK_5H_STORED_PROC_REPORT.md`](outputs/SOAK_5H_STORED_PROC_REPORT.md), [`outputs/regression_evidence.txt`](outputs/regression_evidence.txt), [`outputs/sample_lock_output_h5_storm.log`](outputs/sample_lock_output_h5_storm.log) — *(Tài liệu lịch sử/hồi quy tham khảo các bản trước.)*
 
 ### Lệnh đo tải trực tiếp của script trên máy Production (`GV$SQL`)
 ```sql

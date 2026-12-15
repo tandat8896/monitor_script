@@ -3,8 +3,9 @@
 # Script      : non-cdb/mon.sh
 # Purpose     : Lightweight 15-second read-only Oracle RAC Lock & Long-TX Monitor
 # Environment : Oracle 18c SE2 RAC — Non-CDB (CDB = NO), Linux (OL7/RHEL7+)
-# Privileges  : OS user 'oracle' — auto-uses isolated Oracle Wallet (/@MON_LOCK_RO)
-#               with least-privilege 'mon_lock_ro' if present, else fallback '/ as sysdba'
+# Privileges  : OS user 'oracle' — STRICT isolated Oracle Wallet (/@MON_LOCK_RO)
+#               with least-privilege read-only user 'mon_lock_ro' (fail-closed:
+#               never falls back to OS privileged authentication).
 # Usage       : Run every minute via crontab on ONE RAC node:
 #               * * * * * bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
 # Output      : $LOG/lock_YYYYMMDD_HHMMSS.log (chmod 600), $LOG/monitor.log
@@ -31,29 +32,32 @@ DIAG_TIMEOUT_SEC=30       # Graceful SIGTERM timeout for diag.sql
 RETENTION_DAYS=7          # Auto-delete lock_*.log* older than RETENTION_DAYS
 MON_LOG_MAX_BYTES=5242880 # Rotate monitor.log when > 5 MB
 
-# --- Connection Mode (auto-uses isolated Oracle Wallet if present; fallback '/ as sysdba') ---
-WALLET_DIR="$DIR/wallet"
-WALLET_ALIAS="MON_LOCK_RO"
-if [ -f "$WALLET_DIR/cwallet.sso" ] && [ -f "$WALLET_DIR/sqlnet.ora" ]; then
-    export TNS_ADMIN="$WALLET_DIR"
-    CONN_STR="/@${WALLET_ALIAS}"
-else
-    CONN_STR="/ as sysdba"
-fi
-
 mkdir -p "$LOG"
 
+# Rotate monitor.log before any logging (including WALLET_FAIL)
+if [ -f "$LOG/monitor.log" ] && [ "$(wc -c < "$LOG/monitor.log")" -gt "$MON_LOG_MAX_BYTES" ]; then
+    mv -f "$LOG/monitor.log" "$LOG/monitor.log.1"
+fi
+
+# --- Strict Wallet-Only Mode (Fail-Closed: never fall back to privileged OS auth) ---
+WALLET_DIR="$DIR/wallet"
+WALLET_ALIAS="MON_LOCK_RO"
+if [ ! -r "$WALLET_DIR/cwallet.sso" ] || [ ! -r "$WALLET_DIR/sqlnet.ora" ] || [ ! -r "$WALLET_DIR/tnsnames.ora" ]; then
+    echo "$(date) WALLET_FAIL missing/unreadable wallet files in $WALLET_DIR (required: cwallet.sso, sqlnet.ora, tnsnames.ora)" >> "$LOG/monitor.log"
+    echo "ERROR: Missing or unreadable Oracle Wallet files in $WALLET_DIR (required: cwallet.sso, sqlnet.ora, tnsnames.ora)" >&2
+    exit 1
+fi
+export TNS_ADMIN="$WALLET_DIR"
+CONN_STR="/@${WALLET_ALIAS}"
+
 # Single-instance guard (never overlap cron runs)
-if [ "$1" != "--run" ]; then
+if [ "${1:-}" != "--run" ]; then
     flock -n -o "$LOG/mon.lock" bash "$0" --run
     exit 0
 fi
 
-# Retention & monitor.log rotation
+# Retention cleanup
 find "$LOG" -name "lock_*.log*" -mtime +"$RETENTION_DAYS" -delete 2>/dev/null
-if [ -f "$LOG/monitor.log" ] && [ "$(wc -c < "$LOG/monitor.log")" -gt "$MON_LOG_MAX_BYTES" ]; then
-    mv -f "$LOG/monitor.log" "$LOG/monitor.log.1"
-fi
 
 run_diag() {
     local reason="$1"

@@ -7,7 +7,7 @@ Tài liệu này hướng dẫn từng bước chuyển `mon.sh` từ kết nố
 - **Quyền tối thiểu tuyệt đối (`ISDBA = FALSE`):** Không đọc được bất kỳ bảng nghiệp vụ nào (`ORA-00942`), không có quyền `ALTER SYSTEM`, `KILL SESSION`, hay ghi dữ liệu.
 - **Không lộ mật khẩu dạng plaintext:** Không lưu mật khẩu trong `mon.sh`, không hiện trong `ps -ef`.
 - **Cô lập 100% với cấu hình mạng Oracle hiện có:** Dùng `export TNS_ADMIN="$DIR/wallet"` cục bộ bên trong `mon.sh` → **KHÔNG sửa** `$ORACLE_HOME/network/admin/sqlnet.ora` hay `tnsnames.ora` của hệ thống khách hàng.
-- **Tự động nhận diện:** Khi có `$DIR/wallet/cwallet.sso` và `$DIR/wallet/sqlnet.ora`, `mon.sh` tự dùng `/@MON_LOCK_RO`; nếu xóa thư mục `wallet/`, script tự fallback về `/ as sysdba`.
+- **Fail-Closed trên bộ Production `non-cdb/`:** `non-cdb/mon.sh` yêu cầu bắt buộc đủ 3 file đọc được (`cwallet.sso`, `sqlnet.ora`, `tnsnames.ora`) trong `$DIR/wallet/` và **không bao giờ fallback sang `/ as sysdba`** — nếu thiếu/lỗi wallet sẽ ghi `WALLET_FAIL` vào `monitor.log` và thoát mã `1` ngay lập tức. *(Bộ `cdb/` cho lab vẫn giữ fallback `/ as sysdba` nếu chưa có wallet.)*
 
 ---
 
@@ -152,7 +152,7 @@ ls -1 $ORACLE_BASE/admin/*/adump 2>/dev/null | wc -l
 # 1. Tắt cron trước (nếu đang bật)
 crontab -e   # thêm dấu # trước dòng mon.sh
 
-# 2. Xóa thư mục wallet (mon.sh sẽ tự fallback về '/ as sysdba' nếu cần chạy lại)
+# 2. Xóa thư mục wallet (với bộ non-cdb/ fail-closed, mon.sh sẽ không thể chạy nếu thiếu wallet)
 rm -rf /home/oracle/monitor_script/wallet
 
 # 3. Xóa user DB (chạy bằng '/ as sysdba')

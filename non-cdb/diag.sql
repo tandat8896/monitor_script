@@ -4,7 +4,7 @@
 --               evidence collector dedicated for Non-CDB (CDB = NO).
 -- Environment : Oracle 18c SE2 RAC Non-CDB (0% ASH / 0% Diagnostics Pack).
 -- Privileges  : Least-privilege read-only user 'mon_lock_ro' via Oracle Wallet
---               ('/@MON_LOCK_RO') or local '/ as sysdba'.
+--               ('/@MON_LOCK_RO', strict Wallet-only mode; no privileged fallback).
 --               Reads GV$*, V$*, DBA_OBJECTS only (no CDB_OBJECTS, no SYS.*$).
 -- Usage       : sqlplus -s -L "/@MON_LOCK_RO" @diag.sql <LONG_TX_MIN> <CURSOR_LIMIT>
 -- Error Policy: WHENEVER SQLERROR CONTINUE so one section error never drops

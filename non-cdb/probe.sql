@@ -3,8 +3,8 @@
 -- Purpose     : Ultra-lightweight SGA probe for active blocking locks (>= &1 s)
 --               and long-running uncommitted transactions (>= &2 min).
 -- Environment : Oracle 18c SE2 RAC — Non-CDB (CDB = NO), 100% READ-ONLY.
--- Privileges  : Read-only user 'mon_lock_ro' (SELECT on GV$SESSION, GV$TRANSACTION)
---               via Wallet '/@MON_LOCK_RO', or local '/ as sysdba'.
+-- Privileges  : Least-privilege read-only user 'mon_lock_ro' via Oracle Wallet
+--               ('/@MON_LOCK_RO', SELECT on GV$SESSION, GV$TRANSACTION only).
 -- Usage       : sqlplus -s -L "/@MON_LOCK_RO" @probe.sql <WAIT_SEC> <LONG_TX_MIN>
 -- Output      : Single line "<LOCK_CNT> <LONGTX_CNT>"
 -- =============================================================================

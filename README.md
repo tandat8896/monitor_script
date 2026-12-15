@@ -27,9 +27,9 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 ## 3. Danh sách Script, Tham số Cấu hình & `sha256sum`
 | File | Bộ | Vai trò | `sha256sum` |
 |---|---|---|---|
-| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron 15s, `umask 077`, `flock -n -o`, tự dùng Oracle Wallet (`/@MON_LOCK_RO`) hoặc fallback `/ as sysdba`, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `14dc0c4da1538dd36625f37381d0fc60d7b5c17535937a015d820936d759f4d7` |
-| [`non-cdb/probe.sql`](non-cdb/probe.sql) | **Non-CDB** | Quét nhẹ `GV$SESSION` (`state='WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`>= &2` phút) | `94b6557884b44256bfe871f3a979877e2870f395de85133abd9642f9699e2c23` |
-| [`non-cdb/diag.sql`](non-cdb/diag.sql) | **Non-CDB** | Thu thập 7 block bằng chứng thuần **`DBA_OBJECTS`** (`0 CDB_OBJECTS`, `0 SYS.*$`, `WHENEVER SQLERROR CONTINUE`, `=== DIAG_COMPLETE ===`, guard chặt `LOCKED_ROWID`, per-blocker `OBJ_MATCH`) | `ab68d85092499dd70f87ba1d306d64106ca50204233c8fb2432b668e8586157e` |
+| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron 15s, `umask 077`, `flock -n -o`, **bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, fail-closed, không fallback `SYSDBA`)**, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `3bce531159f895c9aaa4b7ba27b11d2e666a8ef13f79c9e0be54a3c1850e7254` |
+| [`non-cdb/probe.sql`](non-cdb/probe.sql) | **Non-CDB** | Quét nhẹ `GV$SESSION` (`state='WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`>= &2` phút) | `6c6a71f6248ce19cd932b65b88d620e589f753ead14f5972129d29b765cc2343` |
+| [`non-cdb/diag.sql`](non-cdb/diag.sql) | **Non-CDB** | Thu thập 7 block bằng chứng thuần **`DBA_OBJECTS`** (`0 CDB_OBJECTS`, `0 SYS.*$`, `WHENEVER SQLERROR CONTINUE`, `=== DIAG_COMPLETE ===`, guard chặt `LOCKED_ROWID`, per-blocker `OBJ_MATCH`) | `090116e2d0de05b2618402fe4cab244e1a6bc5fb8f476e76f700b1741ea738c6` |
 | [`cdb/mon.sh`](cdb/mon.sh) | **CDB/PDB** | Bản điều phối CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `1f2a446450d555f173e85253e4999ffe60a7c6e6fc95f7e132ce844fb5d655da` |
 | [`cdb/probe.sql`](cdb/probe.sql) | **CDB/PDB** | Probe CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `acca44bd48102dff406db002b95b5f41d6c4cef2890fc20b3c15003f4b95d53a` |
 | [`cdb/diag.sql`](cdb/diag.sql) | **CDB/PDB** | Diagnostic CDB/PDB (`CDB_OBJECTS` theo `con_id`, đã qua Soak Test 8 giờ) | `1a59ed001ef10e98a3a3c7cee87c5e772a1612183c0fda009baf0979e35ba4e3` |
@@ -51,11 +51,11 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 
 ## 4. Hướng dẫn Triển khai, Vận hành & Rollback Production
 
-### 4.1. Node triển khai & Chế độ Kết nối (Khuyến nghị Read-Only Wallet)
+### 4.1. Node triển khai & Chế độ Kết nối (Production `non-cdb/` bắt buộc Read-Only Wallet)
 - **Chỉ cài đặt trên 01 node RAC bất kỳ** (ví dụ Node 1), chạy dưới OS user **`oracle`**. Toàn bộ câu query dùng `GV$*` và `V$WAIT_CHAINS` nên đã giám sát xuyên tất cả các node trong cluster.
-- **Chế độ kết nối (tự động nhận diện trong `mon.sh`):**
-  1. **Khuyến nghị Production — Tài khoản Read-Only + Oracle Wallet cô lập (`/@MON_LOCK_RO`):** Nếu tồn tại `$DIR/wallet/cwallet.sso` và `$DIR/wallet/sqlnet.ora`, `mon.sh` tự đặt `TNS_ADMIN="$DIR/wallet"` cục bộ (không đụng `$ORACLE_HOME/network/admin/`) và kết nối với user Read-Only (`ISDBA = FALSE`, **không đọc được bảng nghiệp vụ**, **`ADUMP DELTA = 0`**). Xem hướng dẫn chi tiết tại [`WALLET_READONLY_GUIDE.md`](WALLET_READONLY_GUIDE.md).
-  2. **Fallback — Local `/ as sysdba`:** Nếu chưa tạo thư mục `wallet/`, script tự fallback sang `/ as sysdba` (100% READ-ONLY SQL, nhưng sẽ phát sinh `~284 file .aud/giờ` trong `adump`).
+- **Chế độ kết nối:**
+  1. **Bộ Production [`non-cdb/`](non-cdb/) — Bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, Fail-Closed):** Yêu cầu đủ 3 file đọc được `$DIR/wallet/{cwallet.sso,sqlnet.ora,tnsnames.ora}`, đặt cục bộ `TNS_ADMIN="$DIR/wallet"` (không đụng `$ORACLE_HOME/network/admin/`) và kết nối với user Read-Only `mon_lock_ro` (`ISDBA = FALSE`, **không đọc được bảng nghiệp vụ**, **`ADUMP DELTA = 0`**). **Không có fallback `/ as sysdba`** — nếu thiếu/không đọc được wallet sẽ ghi `WALLET_FAIL` vào `monitor.log` và thoát mã `1` ngay lập tức. Xem hướng dẫn thiết lập tại [`WALLET_READONLY_GUIDE.md`](WALLET_READONLY_GUIDE.md).
+  2. **Bộ Lab [`cdb/`](cdb/):** Tự dùng Wallet `/@MON_LOCK_RO` nếu có, giữ fallback `/ as sysdba` cho môi trường lab.
 - **Xử lý khi node chạy cron bị down / bảo trì:**
   1. Copy sẵn thư mục `/home/oracle/monitor_script/` sang Node 2 (chỉnh dòng `ORACLE_SID` thành SID của Node 2, **chưa bật crontab** trên Node 2).
   2. Khi Node 1 bảo trì/down, đăng nhập `oracle` trên Node 2 và bật đúng 1 dòng `crontab -e` tương tự. Khi Node 1 online lại, tắt cron trên 1 trong 2 node để tránh chạy trùng.
@@ -69,16 +69,17 @@ srvctl config database -d <DB_NAME> | grep "Oracle home"  # Lấy ORACLE_HOME
 df -h /home/oracle                                        # Kiểm tra dung lượng trống (> 2 GB)
 ls -1 $ORACLE_BASE/admin/*/adump 2>/dev/null | wc -l      # Ghi nhận baseline adump
 
-# Bước 2: Copy đúng bộ script (Production Non-CDB dùng non-cdb/; CDB/PDB dùng cdb/)
+# Bước 2: Copy bộ script Production Non-CDB & tạo Oracle Wallet Read-Only (bắt buộc)
 mkdir -p /home/oracle/monitor_script && chmod 700 /home/oracle/monitor_script
 cp non-cdb/mon.sh non-cdb/probe.sql non-cdb/diag.sql /home/oracle/monitor_script/
-# Chỉnh ORACLE_SID và ORACLE_HOME ở dòng 16-17 trong mon.sh
-# (Khuyến nghị cấu hình thêm Wallet Read-Only theo WALLET_READONLY_GUIDE.md để ADUMP = 0)
+# Chỉnh ORACLE_SID và ORACLE_HOME ở dòng 17-18 trong mon.sh
+# Tạo user mon_lock_ro + wallet/ theo WALLET_READONLY_GUIDE.md (bắt buộc; thiếu wallet sẽ fail-closed WALLET_FAIL)
 
-# Bước 3: Kiểm tra cú pháp & Dry-run trước khi bật cron
+# Bước 3: Kiểm tra cú pháp & Dry-run bằng Wallet Read-Only trước khi bật cron
 bash -n /home/oracle/monitor_script/mon.sh
-time sqlplus -s -L "/ as sysdba" @/home/oracle/monitor_script/probe.sql 15 5
-time sqlplus -s -L "/ as sysdba" @/home/oracle/monitor_script/diag.sql 5 30
+export TNS_ADMIN=/home/oracle/monitor_script/wallet
+time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/probe.sql 15 5
+time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/diag.sql 5 30
 
 # Bước 4: Kích hoạt crontab (user oracle)
 crontab -e
@@ -163,6 +164,7 @@ Xem toàn văn không cắt tại [`outputs/v2_review_verification.txt`](outputs
   - User `mon_lock_ro` (chỉ 10 quyền `SELECT` chuẩn, không `cdb_objects`, không `SYS.*$`) qua Oracle Wallet `/@MON_LOCK_RO`: `IS_DBA = FALSE`, `ORA-00942` trên bảng nghiệp vụ `app_demo.accounts`, **`ADUMP DELTA = 0`**.
   - Multi-Blocker + Hidden DML (`SELECT` che khuất + `/*+ NO_PARALLEL */` hint): bắt chuẩn 2 blocker độc lập, `OBJ = Y` cô lập từng blocker, giải mã 2 `LOCKED_ROWID` ra đúng `ACCT_ID = 45` & `ORDER_ID = 101`, `LOCKED_ROWID = NULL` cho blocker và cho `TM Enqueue` (Mode 3 vs 6).
   - Standalone `LONG_TX` (`0 1`, `TX_FLAG = LONG_TX`) + kiểm chứng cooldown chống spam (`BEFORE=1 AFTER=1`).
+  - **Fail-Closed Wallet-Only Audit (`[TEST 6]`, 18/18 PASS):** Xác nhận `0` chuỗi `sysdba` trong `non-cdb/`, thiếu thư mục `wallet/` hoặc thiếu bất kỳ file nào trong `{cwallet.sso, sqlnet.ora, tnsnames.ora}` đều ghi `WALLET_FAIL`, thoát `rc=1` và **không gọi `sqlplus`**.
   - Benchmark `GV$SQL` warm trên `NCDB18` (single-instance Non-CDB): `probe.sql` **`1.7 ms` (`0.9 ms` CPU, `4` gets)**; tổng cả 7 block `diag.sql` **`99.5 ms` (`94.9 ms` CPU, `315` gets, `0 DISK_READS`)**; `EXPLAIN PLAN` tra `DBA_OBJECTS` dùng `I_OBJ1` (`Cost = 2`). *(Lưu ý: thời gian thực tế trên Production RAC đông session sẽ tăng theo số session/shared pool, cần đo lại bằng câu query `GV$SQL` bên dưới khi dry-run.)*
 - **[`outputs/SOAK_8H_V2_WALLET_REPORT.md`](outputs/SOAK_8H_V2_WALLET_REPORT.md) — Báo cáo Soak Test 8 giờ liên tục cho bộ [`cdb/`](cdb/) + Oracle Wallet (`/@MON_LOCK_RO`) trên 2-node RAC 18c (`rac18n1`/`rac18n2`):**
   - Hoàn tất **8/8 giờ (`8h0m59s`)**: **`+70/70 OK`** (`68 LOCK` + `2 LONG_TX` 5.5 phút), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, giờ yên tĩnh **H3 (`60 phút`, 240 probe): `+0 OK` (`0` false positive) & `adump +0 (+0 MB)`**, `probe` trung bình **`8.0 ms` (`4.2 ms` CPU)**, RAM & ASM `+DATA`/`+FRA` đi ngang suốt 8 giờ.

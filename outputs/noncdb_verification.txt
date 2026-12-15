@@ -1,8 +1,6 @@
 ========================================================================
 ORACLE 18c SE2 NON-CDB (NCDB18) FULL LIVE VERIFICATION
 Date: 2026-12-14 22:06:07 +0700
-========================================================================
-
 === [TEST 0] CONFIRM NON-CDB ENVIRONMENT & SHA256SUM ===
 
 NAME	     OPEN_MODE	    CDB   VERSION
@@ -584,3 +582,30 @@ Plan hash value: 1185466305
 
 8 rows selected.
 
+
+
+========================================================================
+=== [TEST 6] STRICT WALLET-ONLY FAIL-CLOSED AUDIT (ZERO SYSDBA FALLBACK) ===
+Date: 2026-12-15 21:15:52 +0700
+========================================================================
+[PASS] bash -n non-cdb/mon.sh syntax valid
+[PASS] Zero 'sysdba' occurrences anywhere in non-cdb/ (actual=0)
+[PASS] Zero SIGKILL / timeout -k in executable non-cdb/mon.sh code (actual=0)
+[PASS] Fail-closed (no wallet/): exits rc=1 (actual=1)
+[PASS] Fail-closed (no wallet/): sqlplus NEVER invoked (actual=0)
+[PASS] Fail-closed (no wallet/): WALLET_FAIL logged to monitor.log
+[PASS] Fail-closed (no wallet/): monitor.log permissions = 600 (actual=600)
+[PASS] Fail-closed (missing cwallet.sso): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
+[PASS] Fail-closed (missing sqlnet.ora): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
+[PASS] Fail-closed (missing tnsnames.ora): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
+[PASS] Wallet valid (LOCK_OK): exits rc=0 (actual=0)
+[PASS] Wallet valid (LOCK_OK): TNS_ADMIN points strictly to $DIR/wallet
+[PASS] Wallet valid (LOCK_OK): connects strictly with /@MON_LOCK_RO (never sysdba)
+[PASS] Wallet valid (LOCK_OK): logs OK reason=LOCK
+[PASS] Probe validation (SP2-0310 rc=0): logs PROBE_FAIL
+[PASS] Probe validation (empty output rc=0): logs PROBE_FAIL
+[PASS] LONG_TX FAIL: logs FAIL & does NOT write last_longtx cooldown
+[PASS] LONG_TX OK: writes last_longtx & cooldown limits to 1 capture across 4 ticks (actual=1)
+------------------------------------------------------------------------
+FAIL-CLOSED & UNIT TEST SUMMARY: PASS=18 FAIL=0
+------------------------------------------------------------------------

@@ -19,15 +19,15 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 ## 2. Lưu ý Bản quyền Oracle 18c SE2 (`V$WAIT_CHAINS`)
 - Toàn bộ 3 script **KHÔNG** truy vấn bất kỳ view nào thuộc **Oracle Diagnostics Pack** (`V$ACTIVE_SESSION_HISTORY`, `DBA_HIST_*`, `V$SYSMETRIC*`...) hay **Tuning Pack**.
 - **Về `V$WAIT_CHAINS`:**
-  - Theo **Oracle Database 18c Database Reference** và **Oracle Database 18c Licensing Information User Manual (`dblic`)**, `V$WAIT_CHAINS` là Dynamic Performance View chuẩn của Hang Manager và **không** nằm trong danh sách view yêu cầu Diagnostics Pack (`V$ACTIVE_SESSION_HISTORY`, `DBA_HIST_*`).
-  - **Kiểm tra bổ trợ trên Lab Oracle 18c SE2 RAC (`rac18n1`):** với `control_management_pack_access = NONE`, `DBA_FEATURE_USAGE_STATISTICS` không ghi nhận phát sinh sử dụng AWR/Diagnostics (`DETECTED_USAGES = 0`). *(Lưu ý: `DETECTED_USAGES = 0` chỉ là kiểm tra kỹ thuật bổ trợ, không thay thế việc đối chiếu pháp lý với hợp đồng Oracle / tài liệu `dblic` của từng khách hàng; trường hợp khách yêu cầu thận trọng tuyệt đối có thể tắt riêng block `[7] WAIT CHAINS` mà vẫn giữ đủ `[1]`–`[6]`.)*
+  - Theo **Oracle Database 18c Database Reference** và **Oracle Database 18c Licensing Information User Manual (`dblic`)**, Oracle liệt kê rõ `V$ACTIVE_SESSION_HISTORY`, `DBA_HIST_*` và các API AWR/ADDM thuộc Diagnostics Pack; **`V$WAIT_CHAINS` không được Oracle liệt kê trong danh sách các view/API yêu cầu Diagnostics Pack**.
+  - **Kiểm tra bổ trợ trên Lab Oracle 18c SE2 (`control_management_pack_access = NONE`):** `DBA_FEATURE_USAGE_STATISTICS` không ghi nhận phát sinh sử dụng AWR/Diagnostics (`DETECTED_USAGES = 0`). *(Lưu ý: đây chỉ là kiểm tra kỹ thuật bổ trợ, không thay thế đối chiếu hợp đồng bản quyền của từng khách hàng; nếu cần thận trọng tuyệt đối có thể tắt riêng block `[7] WAIT CHAINS` mà vẫn giữ đủ `[1]`–`[6]`.)*
 
 ---
 
 ## 3. Danh sách Script, Tham số Cấu hình & `sha256sum`
 | File | Bộ | Vai trò | `sha256sum` |
 |---|---|---|---|
-| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron 15s, `umask 077`, `flock -n -o`, **bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, fail-closed, không fallback `SYSDBA`)**, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `3bce531159f895c9aaa4b7ba27b11d2e666a8ef13f79c9e0be54a3c1850e7254` |
+| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron động (`TICKS = 60 / POLL_SEC`), truyền đè `ORACLE_SID`/ngưỡng qua biến môi trường (giữ nguyên `sha256sum` không cần sửa code), `umask 077`, `flock -n -o`, **bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, fail-closed, không fallback `SYSDBA`)**, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `3c8c92c6710fa56bbd44f71bfa57c637aface251b607baca7d8b9476a28b35e6` |
 | [`non-cdb/probe.sql`](non-cdb/probe.sql) | **Non-CDB** | Quét nhẹ `GV$SESSION` (`state='WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`>= &2` phút) | `6c6a71f6248ce19cd932b65b88d620e589f753ead14f5972129d29b765cc2343` |
 | [`non-cdb/diag.sql`](non-cdb/diag.sql) | **Non-CDB** | Thu thập 7 block bằng chứng thuần **`DBA_OBJECTS`** (`0 CDB_OBJECTS`, `0 SYS.*$`, `WHENEVER SQLERROR CONTINUE`, `=== DIAG_COMPLETE ===`, guard chặt `LOCKED_ROWID`, per-blocker `OBJ_MATCH`) | `090116e2d0de05b2618402fe4cab244e1a6bc5fb8f476e76f700b1741ea738c6` |
 | [`cdb/mon.sh`](cdb/mon.sh) | **CDB/PDB** | Bản điều phối CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `1f2a446450d555f173e85253e4999ffe60a7c6e6fc95f7e132ce844fb5d655da` |
@@ -69,10 +69,10 @@ srvctl config database -d <DB_NAME> | grep "Oracle home"  # Lấy ORACLE_HOME
 df -h /home/oracle                                        # Kiểm tra dung lượng trống (> 2 GB)
 ls -1 $ORACLE_BASE/admin/*/adump 2>/dev/null | wc -l      # Ghi nhận baseline adump
 
-# Bước 2: Copy bộ script Production Non-CDB & tạo Oracle Wallet Read-Only (bắt buộc)
+# Bước 2: Copy đúng 3 file bộ Production Non-CDB & tạo Oracle Wallet Read-Only (bắt buộc)
 mkdir -p /home/oracle/monitor_script && chmod 700 /home/oracle/monitor_script
 cp non-cdb/mon.sh non-cdb/probe.sql non-cdb/diag.sql /home/oracle/monitor_script/
-# Chỉnh ORACLE_SID và ORACLE_HOME ở dòng 17-18 trong mon.sh
+# Truyền ORACLE_SID / ORACLE_HOME / WAIT_SEC / POLL_SEC qua crontab hoặc biến môi trường (KHÔNG cần sửa mon.sh!)
 # Tạo user mon_lock_ro + wallet/ theo WALLET_READONLY_GUIDE.md (bắt buộc; thiếu wallet sẽ fail-closed WALLET_FAIL)
 
 # Bước 3: Kiểm tra cú pháp & Dry-run bằng Wallet Read-Only trước khi bật cron
@@ -81,10 +81,10 @@ export TNS_ADMIN=/home/oracle/monitor_script/wallet
 time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/probe.sql 15 5
 time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/diag.sql 5 30
 
-# Bước 4: Kích hoạt crontab (user oracle)
+# Bước 4: Kích hoạt crontab (user oracle — truyền ORACLE_SID trực tiếp để giữ nguyên sha256sum của mon.sh)
 crontab -e
-# Dán đúng 1 dòng:
-* * * * * bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
+# Dán đúng 1 dòng (thay <SID_NODE1> bằng ORACLE_SID thật):
+* * * * * ORACLE_SID=<SID_NODE1> bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
 ```
 
 ### 4.3. Thư mục log, Retention & Lưu ý `adump`
@@ -164,7 +164,7 @@ Xem toàn văn không cắt tại [`outputs/v2_review_verification.txt`](outputs
   - User `mon_lock_ro` (chỉ 10 quyền `SELECT` chuẩn, không `cdb_objects`, không `SYS.*$`) qua Oracle Wallet `/@MON_LOCK_RO`: `IS_DBA = FALSE`, `ORA-00942` trên bảng nghiệp vụ `app_demo.accounts`, **`ADUMP DELTA = 0`**.
   - Multi-Blocker + Hidden DML (`SELECT` che khuất + `/*+ NO_PARALLEL */` hint): bắt chuẩn 2 blocker độc lập, `OBJ = Y` cô lập từng blocker, giải mã 2 `LOCKED_ROWID` ra đúng `ACCT_ID = 45` & `ORDER_ID = 101`, `LOCKED_ROWID = NULL` cho blocker và cho `TM Enqueue` (Mode 3 vs 6).
   - Standalone `LONG_TX` (`0 1`, `TX_FLAG = LONG_TX`) + kiểm chứng cooldown chống spam (`BEFORE=1 AFTER=1`).
-  - **Fail-Closed Wallet-Only Audit (`[TEST 6]`, 18/18 PASS):** Xác nhận `0` chuỗi `sysdba` trong `non-cdb/`, thiếu thư mục `wallet/` hoặc thiếu bất kỳ file nào trong `{cwallet.sso, sqlnet.ora, tnsnames.ora}` đều ghi `WALLET_FAIL`, thoát `rc=1` và **không gọi `sqlplus`**.
+  - **Fail-Closed + Dynamic `TICKS` + Env Override Audit (`[TEST 6]`, 20/20 PASS):** Xác nhận `0` chuỗi `sysdba` trong `non-cdb/`, thiếu thư mục `wallet/` hoặc thiếu bất kỳ file nào trong `{cwallet.sso, sqlnet.ora, tnsnames.ora}` đều ghi `WALLET_FAIL`, thoát `rc=1` và **không gọi `sqlplus`**; `POLL_SEC=10` tự tính đúng `6` nhịp/phút (`5` lần sleep), `POLL_SEC=15` chạy `4` nhịp/phút (`3` lần sleep); truyền đè `ORACLE_SID`/ngưỡng qua biến môi trường giữ nguyên `sha256sum` của `mon.sh` (không cần thêm file phụ).
   - Benchmark `GV$SQL` warm trên `NCDB18` (single-instance Non-CDB): `probe.sql` **`1.7 ms` (`0.9 ms` CPU, `4` gets)**; tổng cả 7 block `diag.sql` **`99.5 ms` (`94.9 ms` CPU, `315` gets, `0 DISK_READS`)**; `EXPLAIN PLAN` tra `DBA_OBJECTS` dùng `I_OBJ1` (`Cost = 2`). *(Lưu ý: thời gian thực tế trên Production RAC đông session sẽ tăng theo số session/shared pool, cần đo lại bằng câu query `GV$SQL` bên dưới khi dry-run.)*
 - **[`outputs/SOAK_8H_V2_WALLET_REPORT.md`](outputs/SOAK_8H_V2_WALLET_REPORT.md) — Báo cáo Soak Test 8 giờ liên tục cho bộ [`cdb/`](cdb/) + Oracle Wallet (`/@MON_LOCK_RO`) trên 2-node RAC 18c (`rac18n1`/`rac18n2`):**
   - Hoàn tất **8/8 giờ (`8h0m59s`)**: **`+70/70 OK`** (`68 LOCK` + `2 LONG_TX` 5.5 phút), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, giờ yên tĩnh **H3 (`60 phút`, 240 probe): `+0 OK` (`0` false positive) & `adump +0 (+0 MB)`**, `probe` trung bình **`8.0 ms` (`4.2 ms` CPU)**, RAM & ASM `+DATA`/`+FRA` đi ngang suốt 8 giờ.

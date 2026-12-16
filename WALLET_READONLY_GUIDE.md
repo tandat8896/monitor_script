@@ -132,8 +132,8 @@ EXIT;
 SQL
 
 # 3. Chạy thử probe.sql & diag.sql trực tiếp qua Wallet (không được có ORA-/SP2-)
-time sqlplus -s -L /@MON_LOCK_RO @/home/oracle/monitor_script/probe.sql 15 5
-time sqlplus -s -L /@MON_LOCK_RO @/home/oracle/monitor_script/diag.sql 5 30 | grep -E "^\[[1-7]\]|^===|ORA-|SP2-"
+time sqlplus -s -L /@MON_LOCK_RO @/home/oracle/monitor_script/probe.sql 15 2
+time sqlplus -s -L /@MON_LOCK_RO @/home/oracle/monitor_script/diag.sql 2 30 | grep -E "^\[[1-7]\]|^===|ORA-|SP2-"
 
 # 4. Kiểm tra adump không tăng thêm file nào (DELTA = 0)
 ls -1 $ORACLE_BASE/admin/*/adump 2>/dev/null | wc -l

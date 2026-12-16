@@ -25,8 +25,8 @@ export PATH="$ORACLE_HOME/bin:/usr/bin:/bin"
 # --- Configurable Thresholds (override via env vars or edit defaults below) ---
 LOG="${LOG:-$DIR/logs}"
 WAIT_SEC="${WAIT_SEC:-15}"                           # Lock wait threshold (seconds) -> probe.sql &1
-LONG_TX_MIN="${LONG_TX_MIN:-5}"                      # Long uncommitted TX threshold (minutes) -> &2 / &1
-LONG_TX_COOLDOWN_SEC="${LONG_TX_COOLDOWN_SEC:-300}"  # Cooldown (seconds) between standalone LONG_TX captures
+LONG_TX_MIN="${LONG_TX_MIN:-2}"                      # Long uncommitted TX threshold (minutes) -> &2 / &1
+LONG_TX_COOLDOWN_SEC="${LONG_TX_COOLDOWN_SEC:-180}"  # Cooldown (seconds) between standalone LONG_TX captures
 CURSOR_LIMIT="${CURSOR_LIMIT:-30}"                   # Max open cursors per final blocker -> diag.sql &2
 POLL_SEC="${POLL_SEC:-15}"                           # Polling interval (seconds); TICKS auto-computed per minute
 PROBE_TIMEOUT_SEC="${PROBE_TIMEOUT_SEC:-10}"         # Graceful SIGTERM timeout for probe.sql

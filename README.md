@@ -27,7 +27,7 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 ## 3. Danh sách Script, Tham số Cấu hình & `sha256sum`
 | File | Bộ | Vai trò | `sha256sum` |
 |---|---|---|---|
-| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron động (`TICKS = 60 / POLL_SEC`), truyền đè `ORACLE_SID`/ngưỡng qua biến môi trường (giữ nguyên `sha256sum` không cần sửa code), `umask 077`, `flock -n -o`, **bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, fail-closed, không fallback `SYSDBA`)**, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` sau khi OK | `3c8c92c6710fa56bbd44f71bfa57c637aface251b607baca7d8b9476a28b35e6` |
+| [`non-cdb/mon.sh`](non-cdb/mon.sh) | **Non-CDB** | Cron động (`TICKS = 60 / POLL_SEC`), `LONG_TX_MIN=2` phút (bắt gọn giao dịch treo 2–3 phút), truyền đè `ORACLE_SID`/ngưỡng qua biến môi trường (giữ nguyên `sha256sum` không cần sửa code), `umask 077`, `flock -n -o`, **bắt buộc Oracle Wallet cô lập (`/@MON_LOCK_RO`, fail-closed, không fallback `SYSDBA`)**, graceful `SIGTERM` (`0 SIGKILL`), `sqlplus -s -L`, validate probe 2 số nguyên, cooldown `LONG_TX` (`180s`) sau khi OK | `1af99e35467b17fd3a0463ff1a5247277131ee0ed307c61d13e77de1af872061` |
 | [`non-cdb/probe.sql`](non-cdb/probe.sql) | **Non-CDB** | Quét nhẹ `GV$SESSION` (`state='WAITING'`, `wait_time_micro >= &1*1e6`) + `GV$TRANSACTION` (`>= &2` phút) | `6c6a71f6248ce19cd932b65b88d620e589f753ead14f5972129d29b765cc2343` |
 | [`non-cdb/diag.sql`](non-cdb/diag.sql) | **Non-CDB** | Thu thập 7 block bằng chứng thuần **`DBA_OBJECTS`** (`0 CDB_OBJECTS`, `0 SYS.*$`, `WHENEVER SQLERROR CONTINUE`, `=== DIAG_COMPLETE ===`, guard chặt `LOCKED_ROWID`, per-blocker `OBJ_MATCH`) | `090116e2d0de05b2618402fe4cab244e1a6bc5fb8f476e76f700b1741ea738c6` |
 | [`cdb/mon.sh`](cdb/mon.sh) | **CDB/PDB** | Bản điều phối CDB/PDB (đã qua Soak Test 8 giờ trên `rac18n1`/`ORCL181`) | `1f2a446450d555f173e85253e4999ffe60a7c6e6fc95f7e132ce844fb5d655da` |
@@ -40,8 +40,8 @@ Giải pháp giám sát và thu thập bằng chứng **Blocking Lock**, **Wait 
 |---|---:|---|
 | `ORACLE_SID` / `ORACLE_HOME` | *(cập nhật theo máy khách)* | SID instance local và đường dẫn Oracle Home |
 | `WAIT_SEC` | `15` (giây) | Ngưỡng thời gian chờ lock để kích hoạt `diag.sql` (truyền vào `probe.sql &1`) |
-| `LONG_TX_MIN` | `5` (phút) | Ngưỡng transaction mở lâu chưa commit kể cả khi chưa có waiter (truyền vào `probe.sql &2` & `diag.sql &1`) |
-| `LONG_TX_COOLDOWN_SEC` | `300` (giây) | Khoảng nghỉ giữa 2 lần cảnh báo riêng `LONG_TX` (tránh spam log) |
+| `LONG_TX_MIN` | `2` (phút) | Ngưỡng transaction mở lâu chưa commit kể cả khi chưa có waiter — bắt gọn sự cố 2–3 phút (truyền vào `probe.sql &2` & `diag.sql &1`) |
+| `LONG_TX_COOLDOWN_SEC` | `180` (giây) | Khoảng nghỉ 3 phút giữa 2 lần cảnh báo riêng `LONG_TX` (tránh spam log) |
 | `CURSOR_LIMIT` | `30` (cursor/blocker) | Số lượng open cursor tối đa mỗi final blocker (truyền vào `diag.sql &2`) |
 | `POLL_SEC` | `15` (giây) | Chu kỳ quét trong vòng 1 phút (4 lượt/phút) |
 | `PROBE_TIMEOUT_SEC` / `DIAG_TIMEOUT_SEC` | `10` / `30` (giây) | Ngắt êm bằng `SIGTERM` nếu DB phản hồi chậm |
@@ -78,8 +78,8 @@ cp non-cdb/mon.sh non-cdb/probe.sql non-cdb/diag.sql /home/oracle/monitor_script
 # Bước 3: Kiểm tra cú pháp & Dry-run bằng Wallet Read-Only trước khi bật cron
 bash -n /home/oracle/monitor_script/mon.sh
 export TNS_ADMIN=/home/oracle/monitor_script/wallet
-time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/probe.sql 15 5
-time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/diag.sql 5 30
+time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/probe.sql 15 2
+time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/diag.sql 2 30
 
 # Bước 4: Kích hoạt crontab (user oracle — truyền ORACLE_SID trực tiếp để giữ nguyên sha256sum của mon.sh)
 crontab -e
@@ -160,15 +160,16 @@ Xem toàn văn không cắt tại [`outputs/v2_review_verification.txt`](outputs
 ---
 
 ## 7. Bằng chứng Kiểm chứng & Tài liệu Output
-- **[`outputs/SOAK_4H_NONCDB_WALLET_REPORT.md`](outputs/SOAK_4H_NONCDB_WALLET_REPORT.md) — Báo cáo Soak Test 4 giờ liên tục cho đúng 3 file bộ Production [`non-cdb/`](non-cdb/) (khớp 100% 3/3 `sha256sum` với HEAD, Strict Wallet-Only qua SCAN, 0 fallback SYSDBA) trên Oracle 18c SE2 RAC 2-Node Non-CDB thật (`NCDB181` + `NCDB182`, ASM `+DATA`/`+FRA`, SCAN `rac18-scan.rac18.local`, kèm tải nền OLTP liên tục trên cả 2 node):**
-  - Hoàn tất **4/4 giờ (`4h0m33s`, `11:33 → 15:34`)**: **960 lượt `probe`** (`7.7 ms` avg / `3.6 ms` DB CPU), **`+30/30 OK`** (`28 LOCK` xuyên 2 node + `2 LONG_TX` 5.5 phút), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, **`0 WALLET_FAIL`**, **`0` lỗi SQL**.
-  - **Hiệu năng `GV$SQL` trên RAC 2-node Non-CDB (989 `probe` + 33 `diag` xuyên 4 giờ):** `probe.sql` **`7.7 ms` (`3.6 ms` CPU)**; tổng cả 7 block `diag.sql` **`777.3 ms` DB CPU (`377` buffer gets tổng, `+0 DISK_READS` mới từ H1→H4)**; RAM `rac18n1` đi ngang (`1,287 → 1,311 MB`), `rac18n2` (`1,021 → 1,016 MB`), ASM `+DATA`/`+FRA` đứng yên (`20,476 / 10,236 MB`), `logs/` `448 KB`.
-  - **Giờ yên tĩnh H2 (60 phút CÓ tải nền OLTP trên cả 2 node) & `adump`:** **`0` cảnh báo giả**; kiểm chứng trực tiếp trên cả 2 node **`0` file `.aud`** phát sinh từ user monitor / `sqlplus` (N1=`0`, N2=`0`) qua 960 lượt `probe` + 30 lượt `diag`.
+- **[`outputs/SOAK_NONCDB_RAC_REPORT.md`](outputs/SOAK_NONCDB_RAC_REPORT.md) — Báo cáo Kiểm chứng Tải Cao (2,000,000 dòng + 4 luồng OLTP nền + Đủ 7 kịch bản Production) cho đúng 3 file bộ Production [`non-cdb/`](non-cdb/) (khớp 100% 3/3 `sha256sum` với HEAD, `LONG_TX_MIN=2` phút, `LONG_TX_COOLDOWN_SEC=180s`, Strict Wallet-Only qua SCAN, 0 fallback SYSDBA) trên Oracle 18c SE2 RAC 2-Node Non-CDB thật (`NCDB181` + `NCDB182`, ASM `+DATA`/`+FRA`, SCAN `rac18-scan.rac18.local`):**
+  - Hoàn tất trọn vẹn **6/6 chặng — 7/7 kịch bản (`8m1s`, `20:26 → 20:34`)** trên dữ liệu tải cao **2,000,000 dòng** (`1M ACCOUNTS` + `1M ORDERS`) + 4 luồng OLTP nền chạy liên tục trên cả 2 node: **`+6 OK`** (`5 LOCK` xuyên 2 node gồm Multi-Blocker Hidden DML, `TM Enqueue` `LOCKED_ROWID=NULL`, `3 DBMS_SCHEDULER Batch Jobs`, `Peak Storm 3 tầng + GES Deadlock ORA-00060`, và **`1 LONG_TX` treo 2.5 phút bắt đúng tại `TX_MIN = 2.2` với 0 waiter**), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, **`0 WALLET_FAIL`**, **`0` lỗi SQL**.
+  - **Hiệu năng `GV$SQL` trên RAC 2-node Non-CDB dưới tải 2M dòng:** `probe.sql` **`10.1 ms` avg (`4.0 ms` DB CPU, `9` buffer gets, `0 DISK_READS`)**; tổng 7 block `diag.sql` **`942 ms` DB CPU** (`+0` `DISK_READS` mới sau lượt đầu); RAM `rac18n1` đi ngang (`1,244 → 1,245 MB`), ASM `+DATA`/`+FRA` ổn định (`20,476 / 10,236 MB`).
+  - **Chặng yên tĩnh S3 (90s, 0 lock, CÓ 4 luồng OLTP nặng trên 2 triệu dòng) & `adump`:** **`+0 OK` (`0` cảnh báo giả)**; kiểm chứng trực tiếp trên cả 2 node **`0` file `.aud`** phát sinh từ user monitor / `sqlplus` (N1=`0`, N2=`0`). Sau kiểm thử đã tự động `TRUNCATE ... DROP STORAGE` dọn sạch 2 triệu dòng test (`0` lock tồn đọng).
+  - **Toàn bộ 6 file log thô (`complete=1`, `0` lỗi SQL) + `monitor_run_summary.log` của đợt chạy này:** [`outputs/noncdb_rac_logs/`](outputs/noncdb_rac_logs/) (`S1` Multi-Blocker `lock_20261216_191802.log`, `S2` `LONG_TX 2.2p` `lock_20261216_192046.log`, `S4` `TM Enqueue` `lock_20261216_192346.log`, `S5` Batch Jobs `lock_20261216_192446.log`, `S6` Peak Storm `lock_20261216_192531.log` & `lock_20261216_192549.log`).
 - **[`outputs/noncdb_verification.txt`](outputs/noncdb_verification.txt) — Kiểm chứng chức năng & fail-closed của bộ [`non-cdb/`](non-cdb/) trên Oracle 18c SE2 Non-CDB thật (`NCDB18`, `CDB = NO`, `CON_ID = 0`, `control_management_pack_access = NONE`):**
   - User `mon_lock_ro` (chỉ 10 quyền `SELECT` chuẩn, không `cdb_objects`, không `SYS.*$`) qua Oracle Wallet `/@MON_LOCK_RO`: `IS_DBA = FALSE`, `ORA-00942` trên bảng nghiệp vụ `app_demo.accounts`, **`ADUMP DELTA = 0`**.
   - Multi-Blocker + Hidden DML (`SELECT` che khuất + `/*+ NO_PARALLEL */` hint): bắt chuẩn 2 blocker độc lập, `OBJ = Y` cô lập từng blocker, giải mã 2 `LOCKED_ROWID` ra đúng `ACCT_ID = 45` & `ORDER_ID = 101`, `LOCKED_ROWID = NULL` cho blocker và cho `TM Enqueue` (Mode 3 vs 6).
   - Standalone `LONG_TX` (`0 1`, `TX_FLAG = LONG_TX`) + kiểm chứng cooldown chống spam (`BEFORE=1 AFTER=1`).
-  - **Fail-Closed + Dynamic `TICKS` + Env Override Audit (`[TEST 6]`, 20/20 PASS):** Xác nhận `0` chuỗi `sysdba` trong `non-cdb/`, thiếu thư mục `wallet/` hoặc thiếu bất kỳ file nào trong `{cwallet.sso, sqlnet.ora, tnsnames.ora}` đều ghi `WALLET_FAIL`, thoát `rc=1` và **không gọi `sqlplus`**; `POLL_SEC=10` tự tính đúng `6` nhịp/phút (`5` lần sleep), `POLL_SEC=15` chạy `4` nhịp/phút (`3` lần sleep); truyền đè `ORACLE_SID`/ngưỡng qua biến môi trường giữ nguyên `sha256sum` của `mon.sh` (không cần thêm file phụ).
+  - **Fail-Closed + Dynamic `TICKS` + Default `LONG_TX_MIN=2` Audit (`[TEST 6]`, 17/17 PASS):** Xác nhận `0` chuỗi `sysdba` trong `non-cdb/`, `0` `SIGKILL` (`timeout -k`), thiếu thư mục `wallet/` hoặc thiếu bất kỳ file nào trong `{cwallet.sso, sqlnet.ora, tnsnames.ora}` đều ghi `WALLET_FAIL`, thoát `rc=1` và **không gọi `sqlplus`**; mặc định `probe.sql` nhận `15 2` và `diag.sql` nhận `2 30`; `POLL_SEC=10` tự tính đúng `6` nhịp/phút (`5` lần sleep), `POLL_SEC=15` chạy `4` nhịp/phút (`3` lần sleep); `LONG_TX` chỉ ghi `last_longtx` khi `diag` thành công (`OK`).
   - Benchmark `GV$SQL` warm trên `NCDB18` (single-instance Non-CDB): `probe.sql` **`1.7 ms` (`0.9 ms` CPU, `4` gets)**; tổng cả 7 block `diag.sql` **`99.5 ms` (`94.9 ms` CPU, `315` gets, `0 DISK_READS`)**; `EXPLAIN PLAN` tra `DBA_OBJECTS` dùng `I_OBJ1` (`Cost = 2`). *(Lưu ý: thời gian thực tế trên Production RAC đông session sẽ tăng theo số session/shared pool, cần đo lại bằng câu query `GV$SQL` bên dưới khi dry-run.)*
 - **[`outputs/SOAK_8H_V2_WALLET_REPORT.md`](outputs/SOAK_8H_V2_WALLET_REPORT.md) — Báo cáo Soak Test 8 giờ liên tục cho bộ [`cdb/`](cdb/) + Oracle Wallet (`/@MON_LOCK_RO`) trên 2-node RAC 18c (`rac18n1`/`rac18n2`):**
   - Hoàn tất **8/8 giờ (`8h0m59s`)**: **`+70/70 OK`** (`68 LOCK` + `2 LONG_TX` 5.5 phút), **`0 WARN_PARTIAL`**, **`0 FAIL`**, **`0 PROBE_FAIL`**, giờ yên tĩnh **H3 (`60 phút`, 240 probe): `+0 OK` (`0` false positive) & `adump +0 (+0 MB)`**, `probe` trung bình **`8.0 ms` (`4.2 ms` CPU)**, RAM & ASM `+DATA`/`+FRA` đi ngang suốt 8 giờ.

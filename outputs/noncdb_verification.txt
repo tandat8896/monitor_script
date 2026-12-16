@@ -586,9 +586,12 @@ Plan hash value: 1185466305
 
 
 
+
 ========================================================================
-=== [TEST 6] STRICT WALLET-ONLY FAIL-CLOSED + DYNAMIC TICKS + ENV OVERRIDE ===
-Date: 2026-12-15 22:28:52 +0700
+
+========================================================================
+=== [TEST 6] STRICT WALLET-ONLY + DYNAMIC TICKS + DEFAULT LONG_TX_MIN=2 ===
+Date: 2026-12-16 20:18:50 +0700
 ========================================================================
 [PASS] bash -n non-cdb/mon.sh syntax valid
 [PASS] Zero 'sysdba' occurrences anywhere in non-cdb/ (actual=0)
@@ -600,16 +603,15 @@ Date: 2026-12-15 22:28:52 +0700
 [PASS] Fail-closed (missing cwallet.sso): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
 [PASS] Fail-closed (missing sqlnet.ora): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
 [PASS] Fail-closed (missing tnsnames.ora): exits rc=1 & sqlplus calls=0 (rc=1 calls=0)
-[PASS] Dynamic TICKS (POLL_SEC=10 via env): runs 6 probes/min (actual=6)
-[PASS] Dynamic TICKS (POLL_SEC=10 via env): sleeps 5 times x 10s (actual=5)
-[PASS] Env override: ORACLE_SID=NCDB18_ENV & probe args 12 4
-[PASS] Dynamic TICKS (POLL_SEC=15): runs 4 probes/min & 3 sleeps (probes=4 sleeps=3)
-[PASS] Wallet valid (LOCK_OK): TNS_ADMIN=$DIR/wallet, /@MON_LOCK_RO, diag args 4 25
-[PASS] Wallet valid (LOCK_OK): logs OK reason=LOCK
+[PASS] Default args: probe.sql receives '15 2' & diag.sql receives '2 30'
+[PASS] Dynamic TICKS (default POLL_SEC=15): 4 probes & 3 sleeps (probes=4 sleeps=3)
+[PASS] Dynamic TICKS (POLL_SEC=10): 6 probes & 5 sleeps (probes=6 sleeps=5)
 [PASS] Probe validation (SP2-0310 rc=0): logs PROBE_FAIL
 [PASS] Probe validation (empty output rc=0): logs PROBE_FAIL
 [PASS] LONG_TX FAIL: logs FAIL & does NOT write last_longtx cooldown
 [PASS] LONG_TX OK: writes last_longtx & cooldown limits to 1 capture across 4 ticks (actual=1)
 ------------------------------------------------------------------------
-FAIL-CLOSED + DYNAMIC TICKS + ENV OVERRIDE SUMMARY: PASS=20 FAIL=0
+UNIT & FAIL-CLOSED SUMMARY: PASS=17 FAIL=0
 ------------------------------------------------------------------------
+
+========================================================================

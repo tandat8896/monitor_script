@@ -5,4 +5,5 @@ logs/
 *.p12
 *.lck
 *.log
+!outputs/**/*.log
 *.err

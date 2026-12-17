@@ -81,10 +81,10 @@ export TNS_ADMIN=/home/oracle/monitor_script/wallet
 time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/probe.sql 15 2
 time sqlplus -s -L "/@MON_LOCK_RO" @/home/oracle/monitor_script/diag.sql 2 30
 
-# Bước 4: Kích hoạt crontab (user oracle — truyền ORACLE_SID trực tiếp để giữ nguyên sha256sum của mon.sh)
+# Bước 4: Kích hoạt crontab (user oracle — truyền biến trực tiếp để giữ nguyên sha256sum của mon.sh)
 crontab -e
-# Dán đúng 1 dòng (thay <SID_NODE1> bằng ORACLE_SID thật):
-* * * * * ORACLE_SID=<SID_NODE1> bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
+# Dán đúng 1 dòng (thay <SID_NODE1>, <ORACLE_HOME_PROD>, và đường dẫn/alias Wallet nếu khác mặc định):
+* * * * * ORACLE_SID=<SID_NODE1> ORACLE_HOME=<ORACLE_HOME_PROD> WALLET_DIR=/home/oracle/monitor_script/wallet WALLET_ALIAS=MON_LOCK_RO bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
 ```
 
 ### 4.3. Thư mục log, Retention & Lưu ý `adump`

@@ -124,13 +124,13 @@ SSL_CLIENT_AUTHENTICATION = FALSE
 
 ### 3.4. Dòng `crontab` trên Node 1 Production (User `oracle`)
 ```cron
-# Thay <SID_NODE1> và <ORACLE_HOME_PROD> theo đúng kết quả khảo sát Mục 2
-# (Nếu dùng thư mục $DIR/wallet & alias MON_LOCK_RO mặc định thì KHÔNG cần truyền WALLET_DIR/WALLET_ALIAS)
-* * * * * ORACLE_SID=<SID_NODE1> ORACLE_HOME=<ORACLE_HOME_PROD> bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
+# Thay <SID_NODE1>, <ORACLE_HOME_PROD>, và đường dẫn/alias Wallet theo môi trường Production
+# (Điền tường minh WALLET_DIR và WALLET_ALIAS giúp nhìn crontab -l rõ ràng ngay, vẫn giữ nguyên sha256sum của mon.sh)
+* * * * * ORACLE_SID=<SID_NODE1> ORACLE_HOME=<ORACLE_HOME_PROD> WALLET_DIR=/home/oracle/monitor_script/wallet WALLET_ALIAS=MON_LOCK_RO bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
 ```
 - Nếu muốn thay đổi ngưỡng mà **vẫn giữ nguyên `sha256sum` của `mon.sh`**, chỉ cần thêm biến ngay trên dòng `crontab`, ví dụ:
   ```cron
-  * * * * * ORACLE_SID=<SID_NODE1> ORACLE_HOME=<ORACLE_HOME_PROD> WAIT_SEC=15 LONG_TX_MIN=3 LONG_TX_COOLDOWN_SEC=180 bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
+  * * * * * ORACLE_SID=<SID_NODE1> ORACLE_HOME=<ORACLE_HOME_PROD> WALLET_DIR=/home/oracle/monitor_script/wallet WALLET_ALIAS=MON_LOCK_RO WAIT_SEC=15 LONG_TX_MIN=3 LONG_TX_COOLDOWN_SEC=180 bash /home/oracle/monitor_script/mon.sh >/dev/null 2>&1
   ```
 - **Trên Node 2 dự phòng:** Copy nguyên thư mục `/home/oracle/monitor_script/` (gồm 3 file script + `wallet/` đã `chmod 700/600`), ghi sẵn dòng `crontab` với `ORACLE_SID=<SID_NODE2>` nhưng **thêm dấu `#` ở đầu dòng** (chưa bật). Chỉ bỏ dấu `#` khi Node 1 down/bảo trì!
 
